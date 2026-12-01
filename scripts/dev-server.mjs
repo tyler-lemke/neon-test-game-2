@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, "..");
 const PORT = Number(process.env.PORT || 4173);
 
 const MIME_TYPES = {
@@ -20,11 +21,11 @@ const MIME_TYPES = {
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || "/").split("?")[0];
-  let filePath = path.join(__dirname, urlPath === "/" ? "index.html" : urlPath);
+  const filePath = path.join(ROOT_DIR, urlPath === "/" ? "index.html" : urlPath);
 
   // Prevent directory traversal outside project root
   const resolved = path.resolve(filePath);
-  if (!resolved.startsWith(__dirname)) {
+  if (!resolved.startsWith(ROOT_DIR)) {
     res.writeHead(403);
     res.end("Forbidden");
     return;
