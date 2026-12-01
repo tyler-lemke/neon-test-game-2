@@ -31,9 +31,9 @@ In the original game, you play as **Brian**, an unpopular neighborhood kid ambus
 This repository is an end-to-end demonstration of **`gemini-4-neon`** running in [T3 Code](https://t3.codes) via the Antigravity harness—taking a single prompt with a YouTube gameplay link and shipping a complete, tested, playable browser game:
 
 1. **Game Design & Research:** Identified the exact 1999 Blackeye Software game from the YouTube reference and translated its fort-building prep phase, decoy aggro, catapults, spring traps, 1-hit classic mode, and Snowplow boss into a responsive browser arcade loop.
-2. **Consistent Custom-Generated Pixel Art (`assets/sprites/`):** Generated 17 cohesive 16-bit pixel-art assets anchored to a shared master style reference (uniform dark navy outlines, top-down 3/4 view, palette-matched characters, fort structures, props, boss snowplow, snowy backyard arena, and title illustration), then cleanly chroma-keyed and snapped them to crisp transparent PNGs.
-3. **Zero-Runtime-Dependency Browser Architecture:** Pure HTML5 Canvas (`image-rendering: pixelated`), modular ES6 JavaScript (`src/`), and a procedural Web Audio API 16-bit chiptune SFX & winter BGM synthesizer—no build step or backend required.
-4. **Automated End-to-End Verification:** Includes a 7-test [Playwright E2E suite](tests/e2e/snowbrawl.spec.mjs) verifying sprite loading, zero console/network errors, mode toggling, fort placement & refunds, charged combat KOs, catapult auto-targeting, pause/mute/restart flows, and the Wave 5 Snowplow boss—catching and fixing a real browser button-focus bug (`Enter` re-triggering the start button) during testing.
+2. **Consistent Custom-Generated Pixel Art & Sprite Sheets (`assets/sprites/` & `assets/sprites/sheets/`):** Generated 17 cohesive 16-bit sprites plus **8 uniform-cell horizontal sprite sheets (29 bespoke animation frames)** anchored to a shared master style reference—complete with idle/walk/throw cycles for Brian and every rival kid, a 4-stage mechanical Snow Catapult cycle, armed/sprung Spring Log Trap, bucket-popping Snowman Decoy hit reaction, and a 4-frame Snowplow boss (`drive1`, `drive2`, headlight-spark `windup`, and snow-wave `charge`).
+3. **Zero-Runtime-Dependency Browser Architecture:** Pure HTML5 Canvas (`image-rendering: pixelated`), modular ES6 JavaScript (`src/`), a dedicated sprite-sheet animation controller with squash-and-stretch and parabolic boulder arcs (`src/animator.js`), and a procedural Web Audio API 16-bit chiptune SFX & winter BGM synthesizer—no build step or backend required.
+4. **Automated End-to-End Verification:** Includes an 11-test [Playwright E2E suite](tests/e2e/snowbrawl.spec.mjs) verifying static sprites and all 8 horizontal sprite sheets, live animation state transitions (`idle`/`walk`/`charge`/`throw` and catapult firing cycles), zero console/network errors, mode toggling, fort placement & refunds, charged combat KOs, pause/mute/restart flows, the Wave 5 Snowplow boss, and iPad touch mode in both landscape (`1024×768`) and portrait (`768×1024`).
 
 ---
 
@@ -47,18 +47,19 @@ This repository is an end-to-end demonstration of **`gemini-4-neon`** running in
 - **Action Phase:** Dodge enemy spreads and hurl rock-packed snowballs (`Click` or `Space`/`Ctrl`). **Hold fire** to charge a **Mega Rock-Snowball** for 2× damage and heavy knockback, and scoop up dropped **Hot Cocoa** (+1 Heart) or **Golden Rocks** (rapid-fire mega balls!).
 - **Two Modes:** Play **Arcade Mode (3 Hearts)** or toggle **1999 Classic Mode (1-Hit KO, 1.5× Score Bonus)** on the title screen.
 - **5-Wave Campaign + Endless Blizzard:** Fight through Rival Kids, Speedy Flankers, 3-shot Bully Giants, and **Wave 5 Boss: THE SNOWPLOW**, then keep brawling in Endless Mode.
+- **iPad & Touch Mode:** Auto-enables on touch devices (or toggle anytime via `TOUCH: ON/OFF` in the top HUD) with multi-touch virtual joystick, direct tap-to-build and `REFUND` tool button, direct tap-hold-to-aim throws, and a right-thumb auto-aim `THROW` / `PLACE` button.
 
 ## Controls
 
-| Action | Keys / Mouse |
-| --- | --- |
-| Move Brian | `WASD` or `Arrow Keys` |
-| Select Fort Structure | `1`–`4`, `Q`/`E`, Mouse Wheel, or toolbar click |
-| Place Structure (Prep Phase) | `Left-Click` tile or `Space` / `Ctrl` |
-| Refund Structure (Prep Phase) | `Right-Click` tile or `X` / `Backspace` |
-| Launch Wave Immediately | `Enter`, `F`, or `FIGHT NOW!` button |
-| Throw / Charge Rock-Snowball | `Left-Click` or `Space` / `Ctrl` (hold to charge) |
-| Pause / Mute SFX | `P` (or `Esc`) / `M` |
+| Action | Desktop (Keys / Mouse) | iPad / Touch Mode |
+| --- | --- | --- |
+| Move Brian | `WASD` or `Arrow Keys` | Left-thumb virtual joystick |
+| Select Fort Structure | `1`–`4`, `Q`/`E`, Mouse Wheel, or toolbar click | Tap structure cards (`WALL` / `DECOY` / `TRAP` / `CATAPULT`) |
+| Place Structure (Prep Phase) | `Left-Click` tile or `Space` / `Ctrl` | Tap any grid tile or right-thumb `PLACE` button |
+| Refund Structure (Prep Phase) | `Right-Click` tile or `X` / `Backspace` | Tap `REFUND` tool card, then tap a placed tile |
+| Launch Wave Immediately | `Enter`, `F`, or `FIGHT NOW!` button | Tap `FIGHT NOW!` button |
+| Throw / Charge Rock-Snowball | `Left-Click` or `Space` / `Ctrl` (hold to charge) | Tap & hold yard to aim & charge, or hold right-thumb `THROW` (auto-aim) |
+| Toggle Touch Controls / Pause / Mute | `TOUCH` button / `P` (`Esc`) / `M` | `TOUCH: ON/OFF` / `PAUSE` / `SFX` buttons |
 
 ## Run Locally (Pure Browser)
 

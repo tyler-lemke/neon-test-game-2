@@ -1,7 +1,7 @@
-import { BUILD_ITEMS, BUILD_ORDER, CANVAS_H, CANVAS_W, GAME_MODES } from "./constants.js";
-import { loadAllSprites } from "./sprites.js";
+import { BUILD_ITEMS, BUILD_ORDER, CANVAS_H, CANVAS_W } from "./constants.js";
+import { loadAllAssets } from "./sprites.js";
 import { audio } from "./audio.js";
-import { InputManager } from "./input.js";
+import { InputManager, detectTouchCapability } from "./input.js";
 import { SnowbrawlEngine } from "./engine.js";
 import { SnowbrawlRenderer } from "./renderer.js";
 
@@ -33,11 +33,20 @@ const dom = {
   snowVal: document.getElementById("hud-snow"),
   scoreVal: document.getElementById("hud-score"),
   bestVal: document.getElementById("hud-best"),
+  touchBtn: document.getElementById("btn-touch"),
   muteBtn: document.getElementById("btn-mute"),
   pauseBtn: document.getElementById("btn-pause"),
+  // On-screen touch controls
+  touchControls: document.getElementById("touch-controls"),
+  touchJoystick: document.getElementById("touch-joystick"),
+  touchStickKnob: document.getElementById("touch-stick-knob"),
+  touchThrowBtn: document.getElementById("btn-touch-throw"),
+  touchThrowTitle: document.getElementById("touch-throw-title"),
+  touchThrowSub: document.getElementById("touch-throw-sub"),
   // Bottom Fort Toolbar
   buildToolbar: document.getElementById("build-toolbar"),
   buildCards: BUILD_ORDER.map((id) => document.getElementById(`build-${id}`)),
+  refundBtn: document.getElementById("build-refund"),
   startWaveBtn: document.getElementById("btn-start-wave"),
   combatTip: document.getElementById("combat-tip"),
   // End-screen stats
@@ -57,6 +66,21 @@ const input = new InputManager(canvas);
 let renderer = null;
 let spritesLoaded = false;
 let loadedSpriteKeys = [];
+let loadedSheetKeys = [];
+let totalSheetFrames = 0;
+
+// Auto-enable Touch Mode on iPad/tablets/phones; user can also toggle manually anytime!
+let touchMode = detectTouchCapability();
+let touchModeManuallyDisabled = false;
+
+function setTouchMode(enabled, manual = false) {
+  touchMode = Boolean(enabled);
+  if (manual) {
+    touchModeManuallyDisabled = !touchMode;
+  }
+  document.body.classList.toggle("touch-mode", touchMode);
+  syncHud();
+}
 
 function syncHud() {
   const s = engine;
@@ -66,6 +90,31 @@ function syncHud() {
   dom.pauseOverlay.classList.toggle("hidden", !(s.screen === "playing" && s.paused));
   dom.gameoverOverlay.classList.toggle("hidden", s.screen !== "gameover");
   dom.victoryOverlay.classList.toggle("hidden", s.screen !== "victory");
+
+  // Touch Mode HUD & On-screen controls visibility
+  document.body.classList.toggle("touch-mode", touchMode);
+  dom.touchBtn.textContent = touchMode ? "TOUCH: ON" : "TOUCH: OFF";
+  dom.touchBtn.setAttribute("aria-pressed", String(touchMode));
+  dom.touchBtn.classList.toggle("active-toggle", touchMode);
+
+  const showTouchPad = touchMode && s.screen === "playing" && !s.paused;
+  dom.touchControls.classList.toggle("hidden", !showTouchPad);
+
+  if (showTouchPad) {
+    const isPrep = s.phase === "prep";
+    dom.touchThrowBtn.classList.toggle("prep-mode", isPrep);
+    dom.touchThrowBtn.classList.toggle("charging", !isPrep && s.charging);
+    if (isPrep) {
+      dom.touchThrowTitle.textContent = s.refundMode ? "REFUND" : "PLACE";
+      dom.touchThrowSub.textContent = s.refundMode ? "OR TAP TILE" : "OR TAP GRID";
+    } else if (s.charging && s.chargeTime >= 0.42) {
+      dom.touchThrowTitle.textContent = "MEGA!";
+      dom.touchThrowSub.textContent = "RELEASE!";
+    } else {
+      dom.touchThrowTitle.textContent = "THROW";
+      dom.touchThrowSub.textContent = "HOLD = MEGA";
+    }
+  }
 
   // Mode toggle highlight
   dom.modeArcadeBtn.classList.toggle("active", s.mode === "arcade");
@@ -96,7 +145,13 @@ function syncHud() {
     dom.phaseBadge.className = "phase-badge prep";
     dom.timerVal.textContent = `${Math.ceil(s.prepTimer)}s`;
     dom.startWaveBtn.classList.remove("hidden");
-    dom.combatTip.textContent = "CLICK/SPACE: Place • RIGHT-CLICK/X: Refund • ENTER: Fight";
+    dom.combatTip.textContent = touchMode
+      ? s.refundMode
+        ? "REFUND MODE: Tap any placed structure to get 100% Snow back!"
+        : "TAP any grid tile to build • Tap REFUND to remove • Tap FIGHT!"
+      : s.refundMode
+        ? "REFUND MODE: Click any structure to refund 100% Snow Points!"
+        : "CLICK/SPACE: Place • RIGHT-CLICK/X: Refund • ENTER: Fight";
   } else if (s.phase === "combat") {
     dom.phaseBadge.textContent = s.enemies.some((e) => e.isBoss) ? "BOSS FIGHT!" : "SNOWBRAWL!";
     dom.phaseBadge.className = "phase-badge combat";
@@ -107,7 +162,9 @@ function syncHud() {
     dom.combatTip.textContent =
       s.player.goldRockTimer > 0
         ? `GOLD ROCKS (${s.player.goldRockTimer.toFixed(1)}s)! HOLD FIRE FOR RAPID MEGA BALLS!`
-        : "WASD/ARROWS: Move • CLICK/SPACE: Throw (Hold = Mega Rock!)";
+        : touchMode
+          ? "STICK: Move • TAP/HOLD field to aim & throw • THROW btn auto-aims!"
+          : "WASD/ARROWS: Move • CLICK/SPACE: Throw (Hold = Mega Rock!)";
   } else {
     dom.phaseBadge.textContent = "WAVE CLEAR!";
     dom.phaseBadge.className = "phase-badge clear";
@@ -116,17 +173,20 @@ function syncHud() {
     dom.combatTip.textContent = "Grab Hot Cocoa or Golden Rocks before the next wave!";
   }
 
-  // Build cards state
+  // Build cards & Refund card state
+  const canBuild = s.screen === "playing" && s.phase === "prep";
   BUILD_ORDER.forEach((id, idx) => {
     const btn = dom.buildCards[idx];
     const item = BUILD_ITEMS[id];
-    const selected = s.selectedBuild === id;
+    const selected = !s.refundMode && s.selectedBuild === id;
     const affordable = s.snowPoints >= item.cost;
-    const canBuild = s.screen === "playing" && s.phase === "prep";
     btn.classList.toggle("selected", selected);
     btn.classList.toggle("unaffordable", !affordable);
     btn.disabled = !canBuild;
   });
+
+  dom.refundBtn.classList.toggle("selected", s.refundMode);
+  dom.refundBtn.disabled = !canBuild;
 
   dom.muteBtn.textContent = audio.muted ? "SFX: OFF" : "SFX: ON";
   dom.pauseBtn.textContent = s.paused ? "RESUME" : "PAUSE";
@@ -164,6 +224,18 @@ input.onToggleMute = () => {
   audio.toggleMute();
   syncHud();
 };
+input.onAutoTouchDetected = () => {
+  if (!touchMode && !touchModeManuallyDisabled) {
+    setTouchMode(true, false);
+  }
+};
+
+// Bind virtual joystick & throw button
+input.bindTouchControls({
+  joystickEl: dom.touchJoystick,
+  knobEl: dom.touchStickKnob,
+  throwBtnEl: dom.touchThrowBtn,
+});
 
 function bindButton(el, fn) {
   el.addEventListener("click", (e) => {
@@ -183,6 +255,8 @@ bindButton(dom.gameoverTitleBtn, () => engine.returnToTitle());
 bindButton(dom.endlessBtn, () => engine.continueEndless());
 bindButton(dom.victoryTitleBtn, () => engine.returnToTitle());
 bindButton(dom.startWaveBtn, () => engine.startWaveNow());
+bindButton(dom.refundBtn, () => engine.toggleRefundMode());
+bindButton(dom.touchBtn, () => setTouchMode(!touchMode, true));
 
 bindButton(dom.muteBtn, () => {
   audio.toggleMute();
@@ -202,10 +276,14 @@ window.__SNOWBRAWL__ = {
     ...engine.getSnapshot(),
     spritesLoaded,
     loadedSpriteCount: loadedSpriteKeys.length,
+    loadedSheetCount: loadedSheetKeys.length,
+    totalSheetFrames,
+    touchMode,
     muted: audio.muted,
     canvasWidth: canvas.width,
     canvasHeight: canvas.height,
   }),
+  setTouchMode: (enabled) => setTouchMode(enabled, true),
   placeStructure: (col, row, type) => engine.tryPlaceStructure(col, row, type || engine.selectedBuild),
   refundStructure: (col, row) => engine.tryRefundStructure(col, row),
   startWaveNow: () => engine.startWaveNow(),
@@ -215,10 +293,12 @@ window.__SNOWBRAWL__ = {
 };
 
 async function boot() {
-  const sprites = await loadAllSprites();
+  const { sprites, sheets } = await loadAllAssets();
   spritesLoaded = true;
   loadedSpriteKeys = Object.keys(sprites);
-  renderer = new SnowbrawlRenderer(canvas, sprites);
+  loadedSheetKeys = Object.keys(sheets);
+  totalSheetFrames = Object.values(sheets).reduce((sum, s) => sum + s.frames, 0);
+  renderer = new SnowbrawlRenderer(canvas, sprites, sheets);
   syncHud();
 
   let lastTime = performance.now();

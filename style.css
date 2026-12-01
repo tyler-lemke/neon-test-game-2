@@ -17,22 +17,31 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
 body {
+  width: 100%;
   height: 100%;
+  height: 100dvh;
   background: radial-gradient(circle at top, #1f335c 0%, #0e172c 70%, #090f1d 100%);
   color: var(--text-main);
   font-family: "Courier New", Courier, monospace;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: max(8px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
 }
 
 img,
@@ -42,7 +51,8 @@ canvas {
 }
 
 .arcade-shell {
-  width: min(920px, 100%);
+  width: min(940px, 100%);
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -51,7 +61,7 @@ canvas {
   box-shadow:
     0 0 0 3px var(--border-ice),
     0 18px 42px rgba(0, 0, 0, 0.55);
-  padding: 10px;
+  padding: 9px;
 }
 
 /* Top HUD */
@@ -60,16 +70,18 @@ canvas {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   background: #101930;
   border: 3px solid var(--border-navy);
-  padding: 6px 10px;
+  padding: 6px 9px;
+  flex-shrink: 0;
 }
 
 .hud-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .hearts-row {
@@ -145,14 +157,18 @@ canvas {
 .stage-frame {
   position: relative;
   width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   aspect-ratio: 4 / 3;
-  max-height: 590px;
+  max-height: calc(100dvh - 168px);
+  margin: 0 auto;
   background: #0d1527;
   border: 4px solid var(--border-navy);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
+  touch-action: none;
 }
 
 #game-canvas {
@@ -160,17 +176,170 @@ canvas {
   height: 100%;
   display: block;
   cursor: crosshair;
+  touch-action: none;
+}
+
+body.touch-mode #game-canvas {
+  cursor: default;
+}
+
+/* On-Screen iPad Touch Controls */
+.touch-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.touch-controls.hidden {
+  display: none;
+}
+
+.touch-joystick {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  width: 124px;
+  height: 124px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joystick-ring {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  background: rgba(14, 24, 48, 0.52);
+  border: 3px solid rgba(126, 200, 255, 0.85);
+  box-shadow:
+    0 0 0 3px rgba(10, 16, 32, 0.85),
+    inset 0 0 14px rgba(10, 16, 32, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joystick-cross-h,
+.joystick-cross-v {
+  position: absolute;
+  background: rgba(140, 224, 255, 0.25);
+  pointer-events: none;
+}
+
+.joystick-cross-h {
+  width: 66%;
+  height: 2px;
+}
+
+.joystick-cross-v {
+  width: 2px;
+  height: 66%;
+}
+
+.joystick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 32%, #8ce0ff 0%, #2a6db5 65%, #163766 100%);
+  border: 3px solid #0a1020;
+  box-shadow:
+    0 0 0 2px #d9f3ff,
+    0 4px 10px rgba(0, 0, 0, 0.45);
+  transform: translate(0px, 0px);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.touch-joystick.active .joystick-ring {
+  border-color: var(--accent-gold);
+  background: rgba(18, 34, 68, 0.68);
+}
+
+.touch-label {
+  position: absolute;
+  bottom: -2px;
+  background: rgba(10, 16, 32, 0.88);
+  border: 2px solid var(--border-ice);
+  color: #d9f3ff;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  padding: 1px 6px;
+  pointer-events: none;
+}
+
+.touch-action-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 20px;
+  width: 102px;
+  height: 102px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, #ff767d 0%, #d93848 64%, #8f1d2c 100%);
+  border: 4px solid #0a1020;
+  box-shadow:
+    0 0 0 3px rgba(255, 225, 130, 0.9),
+    0 8px 18px rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.06s ease;
+}
+
+.touch-action-btn.prep-mode {
+  background: radial-gradient(circle at 34% 30%, #5ee39a 0%, #238f55 64%, #155c35 100%);
+  box-shadow:
+    0 0 0 3px rgba(155, 226, 255, 0.9),
+    0 8px 18px rgba(0, 0, 0, 0.5);
+}
+
+.touch-action-btn.charging {
+  transform: scale(0.95);
+  background: radial-gradient(circle at 34% 30%, #ffe885 0%, #f59f00 66%, #b35c00 100%);
+  box-shadow:
+    0 0 0 4px #ffffff,
+    0 0 22px rgba(255, 209, 102, 0.85);
+}
+
+.touch-action-btn:active {
+  transform: scale(0.94);
+}
+
+.touch-btn-title {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  text-shadow: 2px 2px 0 #0a1020;
+}
+
+.touch-btn-sub {
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff3d1;
+  text-shadow: 1px 1px 0 #0a1020;
 }
 
 /* Overlays */
 .overlay {
   position: absolute;
   inset: 0;
-  background: rgba(9, 15, 30, 0.8);
+  background: rgba(9, 15, 30, 0.82);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  padding: 12px;
   z-index: 10;
 }
 
@@ -180,6 +349,8 @@ canvas {
 
 .title-card {
   width: min(620px, 98%);
+  max-height: 98%;
+  overflow-y: auto;
   background: var(--bg-panel);
   border: 4px solid var(--border-navy);
   box-shadow: 0 0 0 3px var(--border-ice);
@@ -199,7 +370,7 @@ canvas {
 .title-art {
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 235px;
+  max-height: 225px;
   object-fit: cover;
   display: block;
 }
@@ -213,7 +384,7 @@ canvas {
 }
 
 .title-logo-bar h1 {
-  font-size: 36px;
+  font-size: clamp(26px, 4.5vw, 36px);
   line-height: 1;
   letter-spacing: 5px;
   color: var(--accent-gold);
@@ -242,11 +413,13 @@ canvas {
   background: #111b33;
   border: 3px solid var(--border-navy);
   color: var(--text-main);
-  padding: 8px 10px;
+  padding: 9px 10px;
+  min-height: 48px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   font-family: inherit;
 }
@@ -285,7 +458,7 @@ canvas {
   color: var(--text-muted);
   background: #101830;
   border: 2px solid var(--border-navy);
-  padding: 9px 12px;
+  padding: 10px 12px;
 }
 
 .title-best-box strong {
@@ -387,6 +560,7 @@ canvas {
   border: 3px solid var(--border-navy);
   box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.16);
   padding: 8px 14px;
+  min-height: 36px;
   cursor: pointer;
 }
 
@@ -401,6 +575,13 @@ canvas {
 .pixel-btn.small {
   font-size: 11px;
   padding: 4px 8px;
+  min-height: 30px;
+}
+
+.pixel-btn.active-toggle {
+  background: #1d6fa5;
+  border-color: var(--accent-gold);
+  color: #fffbe6;
 }
 
 .pixel-btn.primary {
@@ -415,14 +596,16 @@ canvas {
 .pixel-btn.large {
   flex: 1;
   font-size: 16px;
-  padding: 10px 18px;
+  padding: 11px 18px;
+  min-height: 46px;
 }
 
 .pixel-btn.fight-btn {
   background: #d9414e;
   color: #ffffff;
-  padding: 6px 12px;
+  padding: 7px 14px;
   font-size: 12px;
+  min-height: 36px;
 }
 
 .pixel-btn.fight-btn:hover {
@@ -438,30 +621,33 @@ canvas {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   background: #101930;
   border: 3px solid var(--border-navy);
-  padding: 6px 10px;
+  padding: 6px 9px;
+  flex-shrink: 0;
 }
 
 .build-cards {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .build-card {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   background: var(--bg-panel-hi);
   border: 3px solid var(--border-navy);
-  padding: 4px 9px 4px 8px;
+  padding: 4px 8px 4px 7px;
   color: var(--text-main);
   font-family: inherit;
   cursor: pointer;
-  min-width: 108px;
+  min-width: 96px;
+  min-height: 44px;
 }
 
 .build-card:hover:not(:disabled) {
@@ -473,19 +659,35 @@ canvas {
   background: #244076;
 }
 
+.build-card.refund-card.selected {
+  border-color: #ff8b8b;
+  background: #5b2333;
+}
+
 .build-card.unaffordable {
   opacity: 0.55;
 }
 
 .build-card:disabled {
-  opacity: 0.48;
+  opacity: 0.45;
   cursor: default;
 }
 
 .build-card img {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   object-fit: contain;
+}
+
+.refund-glyph {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  font-weight: 900;
+  color: #ffd166;
 }
 
 .build-meta {
@@ -504,6 +706,10 @@ canvas {
   font-size: 11px;
   font-weight: 700;
   color: #8ce4ff;
+}
+
+.refund-card .build-cost {
+  color: #ffe87a;
 }
 
 .hotkey {
@@ -528,6 +734,7 @@ canvas {
   align-items: flex-end;
   gap: 4px;
   flex: 1;
+  min-width: 165px;
 }
 
 .combat-tip {
@@ -537,19 +744,74 @@ canvas {
   text-align: right;
 }
 
-@media (max-width: 780px) {
+/* Larger tactile hit targets when Touch Mode is active (iPad landscape & portrait) */
+body.touch-mode .pixel-btn.small {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+body.touch-mode .pixel-btn.fight-btn {
+  min-height: 44px;
+  padding: 9px 16px;
+  font-size: 13px;
+}
+
+body.touch-mode .build-card {
+  min-height: 48px;
+  padding: 5px 10px;
+}
+
+@media (max-width: 900px) {
+  .arcade-shell {
+    gap: 6px;
+    padding: 7px;
+  }
+  .stage-frame {
+    max-height: calc(100dvh - 205px);
+  }
   .bottom-bar {
     flex-direction: column;
     align-items: stretch;
   }
   .build-cards {
-    justify-content: space-between;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .build-card {
+    min-width: 0;
+    justify-content: center;
+    padding: 5px 4px;
   }
   .action-col {
-    align-items: stretch;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
   }
   .combat-tip {
-    text-align: center;
+    text-align: left;
+  }
+}
+
+@media (max-width: 600px) {
+  .build-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .touch-joystick {
+    width: 108px;
+    height: 108px;
+    left: 10px;
+    bottom: 10px;
+  }
+  .joystick-ring {
+    width: 94px;
+    height: 94px;
+  }
+  .touch-action-btn {
+    width: 88px;
+    height: 88px;
+    right: 12px;
+    bottom: 12px;
   }
 }

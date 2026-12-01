@@ -1,0 +1,95 @@
+{
+  "player_brian_sheet": {
+    "src": "./assets/sprites/sheets/player_brian_sheet.png",
+    "frameWidth": 52,
+    "frameHeight": 53,
+    "frames": 4,
+    "frameNames": [
+      "idle",
+      "walk1",
+      "walk2",
+      "throw"
+    ]
+  },
+  "enemy_kid_sheet": {
+    "src": "./assets/sprites/sheets/enemy_kid_sheet.png",
+    "frameWidth": 50,
+    "frameHeight": 55,
+    "frames": 4,
+    "frameNames": [
+      "idle",
+      "walk1",
+      "walk2",
+      "throw"
+    ]
+  },
+  "enemy_speedy_sheet": {
+    "src": "./assets/sprites/sheets/enemy_speedy_sheet.png",
+    "frameWidth": 46,
+    "frameHeight": 52,
+    "frames": 4,
+    "frameNames": [
+      "idle",
+      "walk1",
+      "walk2",
+      "throw"
+    ]
+  },
+  "enemy_bully_sheet": {
+    "src": "./assets/sprites/sheets/enemy_bully_sheet.png",
+    "frameWidth": 58,
+    "frameHeight": 62,
+    "frames": 4,
+    "frameNames": [
+      "idle",
+      "walk1",
+      "walk2",
+      "throw"
+    ]
+  },
+  "struct_catapult_sheet": {
+    "src": "./assets/sprites/sheets/struct_catapult_sheet.png",
+    "frameWidth": 50,
+    "frameHeight": 56,
+    "frames": 4,
+    "frameNames": [
+      "loaded",
+      "launch",
+      "empty_puff",
+      "reload"
+    ]
+  },
+  "boss_snowplow_sheet": {
+    "src": "./assets/sprites/sheets/boss_snowplow_sheet.png",
+    "frameWidth": 96,
+    "frameHeight": 83,
+    "frames": 4,
+    "frameNames": [
+      "drive1",
+      "drive2",
+      "windup",
+      "charge"
+    ]
+  },
+  "struct_trap_sheet": {
+    "src": "./assets/sprites/sheets/struct_trap_sheet.png",
+    "frameWidth": 44,
+    "frameHeight": 51,
+    "frames": 2,
+    "frameNames": [
+      "armed",
+      "sprung"
+    ]
+  },
+  "struct_snowman_sheet": {
+    "src": "./assets/sprites/sheets/struct_snowman_sheet.png",
+    "frameWidth": 44,
+    "frameHeight": 54,
+    "frames": 3,
+    "frameNames": [
+      "idle",
+      "sway",
+      "hit_pop"
+    ]
+  }
+}

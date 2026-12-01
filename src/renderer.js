@@ -1,11 +1,17 @@
-import { BUILD_ITEMS, CANVAS_H, CANVAS_W, ENEMY_TYPES, GRID } from "./constants.js";
+import { BUILD_ITEMS, CANVAS_H, CANVAS_W, GRID } from "./constants.js";
 import { isValidTile, tileToWorld } from "./engine.js";
+import {
+  getEnemyRenderAnim,
+  getPlayerRenderAnim,
+  getStructureRenderAnim,
+} from "./animator.js";
 
 export class SnowbrawlRenderer {
-  constructor(canvas, sprites) {
+  constructor(canvas, sprites, sheets) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.sprites = sprites;
+    this.sheets = sheets;
     this.flashCanvas = document.createElement("canvas");
     this.flashCanvas.width = 128;
     this.flashCanvas.height = 128;
@@ -17,7 +23,6 @@ export class SnowbrawlRenderer {
     ctx.imageSmoothingEnabled = false;
 
     ctx.save();
-    // Screen shake on impacts / boss charge
     if (engine.shakeTimer > 0) {
       const mag = engine.shakeIntensity * (engine.shakeTimer / 0.25);
       const sx = Math.round((Math.random() - 0.5) * 2 * Math.min(engine.shakeIntensity, mag));
@@ -34,8 +39,9 @@ export class SnowbrawlRenderer {
       ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     }
 
-    // 2. Ground decals (snow footprints & KO snow angels)
+    // 2. Ground decals (snow footprints, KO snow angels, expanding impact rings)
     this._drawGroundDecals(ctx, engine);
+    this._drawImpactRings(ctx, engine);
 
     // 3. Prep phase tactical build grid & placement ghost
     if (engine.screen === "playing" && engine.phase === "prep") {
@@ -47,8 +53,8 @@ export class SnowbrawlRenderer {
 
     for (const s of engine.structures) {
       drawList.push({
-        y: s.type === "trap" ? s.y - 100 : s.y, // ground traps render below standing feet
-        draw: () => this._drawStructure(ctx, s),
+        y: s.type === "trap" ? s.y - 100 : s.y,
+        draw: () => this._drawStructure(ctx, s, engine.time),
       });
     }
 
@@ -78,7 +84,7 @@ export class SnowbrawlRenderer {
       item.draw();
     }
 
-    // 5. Projectiles (snowballs, rock-balls, catapult boulders)
+    // 5. Projectiles with parabolic arc height, shadows, and spin!
     this._drawProjectiles(ctx, engine);
 
     // 6. Snow burst particles & floating combat callouts
@@ -88,7 +94,7 @@ export class SnowbrawlRenderer {
     // 7. Ambient falling pixel snow
     this._drawSnowfall(ctx, engine);
 
-    // 8. Combat aim reticle & charge indicator
+    // 8. Combat aim reticle
     if (engine.screen === "playing" && engine.phase === "combat" && !engine.paused) {
       this._drawAimReticle(ctx, engine, input);
     }
@@ -99,7 +105,7 @@ export class SnowbrawlRenderer {
       this._drawBossBar(ctx, boss);
     }
 
-    // 10. Dramatic pixel wave banner
+    // 10. Wave announcement banner
     if (engine.screen === "playing" && engine.bannerTimer > 0) {
       this._drawBanner(ctx, engine);
     }
@@ -108,7 +114,6 @@ export class SnowbrawlRenderer {
   }
 
   _drawGroundDecals(ctx, engine) {
-    // Footprints
     for (const fp of engine.footprints) {
       const alpha = Math.min(0.45, (fp.life / fp.maxLife) * 0.45);
       ctx.fillStyle = `rgba(128, 162, 206, ${alpha.toFixed(2)})`;
@@ -116,7 +121,6 @@ export class SnowbrawlRenderer {
       ctx.fillRect(Math.round(fp.x + 2), Math.round(fp.y + 2), 3, 2);
     }
 
-    // KO'd snow angel imprints
     for (const sa of engine.snowAngels) {
       const alpha = Math.min(0.5, (sa.life / sa.maxLife) * 0.5);
       ctx.fillStyle = `rgba(140, 178, 224, ${alpha.toFixed(2)})`;
@@ -126,6 +130,22 @@ export class SnowbrawlRenderer {
       ctx.fillRect(x - 4, y - 10, 8, 20);
       ctx.fillRect(x - 8, y + 6, 5, 5);
       ctx.fillRect(x + 3, y + 6, 5, 5);
+    }
+  }
+
+  _drawImpactRings(ctx, engine) {
+    for (const r of engine.impactRings) {
+      const progress = 1 - r.life / r.maxLife;
+      const radius = 6 + progress * r.maxRadius;
+      const alpha = (1 - progress) * 0.85;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = Math.max(1.5, 3.5 * (1 - progress));
+      ctx.beginPath();
+      ctx.ellipse(Math.round(r.x), Math.round(r.y), radius, radius * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -151,12 +171,23 @@ export class SnowbrawlRenderer {
     const tile = engine.getPlacementTile(input);
     if (isValidTile(tile.col, tile.row)) {
       const pos = tileToWorld(tile.col, tile.row);
-      const check = engine.canPlaceAt(tile.col, tile.row);
-      const item = BUILD_ITEMS[engine.selectedBuild];
       const tx = GRID.originX + tile.col * GRID.tileSize;
       const ty = GRID.originY + tile.row * GRID.tileSize;
 
-      // Range circle for decoy/catapult
+      if (engine.refundMode) {
+        const hasStruct = engine.structures.some((s) => s.col === tile.col && s.row === tile.row);
+        ctx.fillStyle = hasStruct ? "rgba(255, 209, 102, 0.34)" : "rgba(180, 200, 225, 0.16)";
+        ctx.fillRect(tx + 1, ty + 1, GRID.tileSize - 2, GRID.tileSize - 2);
+        ctx.strokeStyle = hasStruct ? "#ffd166" : "#8ba7c7";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(tx + 1, ty + 1, GRID.tileSize - 2, GRID.tileSize - 2);
+        ctx.restore();
+        return;
+      }
+
+      const check = engine.canPlaceAt(tile.col, tile.row);
+      const item = BUILD_ITEMS[engine.selectedBuild];
+
       const range = item.range || item.aggroRange || 0;
       if (range > 0) {
         ctx.beginPath();
@@ -174,7 +205,6 @@ export class SnowbrawlRenderer {
       ctx.lineWidth = 2;
       ctx.strokeRect(tx + 1, ty + 1, GRID.tileSize - 2, GRID.tileSize - 2);
 
-      // Ghost preview of generated pixel sprite
       const sp = this.sprites[item.sprite];
       if (sp) {
         ctx.globalAlpha = 0.72;
@@ -190,15 +220,59 @@ export class SnowbrawlRenderer {
   _drawShadow(ctx, x, y, rx, ry) {
     ctx.fillStyle = "rgba(26, 48, 86, 0.24)";
     ctx.beginPath();
-    ctx.ellipse(Math.round(x), Math.round(y), rx, ry, 0, 0, Math.PI * 2);
+    ctx.ellipse(Math.round(x), Math.round(y), Math.max(2, rx), Math.max(1.5, ry), 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  _drawSpriteWithFlash(ctx, sprite, x, y, w, h, flash = false, flipX = false, tilt = 0) {
+  // Draws a single cell from a horizontal sprite sheet with squash/stretch, flip, tilt, and hit flash!
+  _drawSheetFrame(ctx, sheet, frameIndex, x, y, drawW, drawH, opts = {}) {
+    const {
+      flash = false,
+      flipX = false,
+      tilt = 0,
+      scaleX = 1,
+      scaleY = 1,
+    } = opts;
+
+    const fw = sheet.frameWidth;
+    const fh = sheet.frameHeight;
+    const sx = (frameIndex % sheet.frames) * fw;
+
     ctx.save();
     ctx.translate(Math.round(x), Math.round(y));
     if (tilt !== 0) ctx.rotate(tilt);
-    if (flipX) ctx.scale(-1, 1);
+    ctx.scale((flipX ? -1 : 1) * scaleX, scaleY);
+
+    if (flash) {
+      const fctx = this.flashCtx;
+      fctx.clearRect(0, 0, 128, 128);
+      fctx.imageSmoothingEnabled = false;
+      fctx.globalCompositeOperation = "source-over";
+      fctx.drawImage(sheet.image, sx, 0, fw, fh, 0, 0, fw, fh);
+      fctx.globalCompositeOperation = "source-atop";
+      fctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      fctx.fillRect(0, 0, fw, fh);
+      ctx.drawImage(this.flashCanvas, 0, 0, fw, fh, Math.round(-drawW / 2), Math.round(-drawH), drawW, drawH);
+    } else {
+      ctx.drawImage(sheet.image, sx, 0, fw, fh, Math.round(-drawW / 2), Math.round(-drawH), drawW, drawH);
+    }
+
+    ctx.restore();
+  }
+
+  _drawSpriteWithFlash(ctx, sprite, x, y, w, h, opts = {}) {
+    const {
+      flash = false,
+      flipX = false,
+      tilt = 0,
+      scaleX = 1,
+      scaleY = 1,
+    } = opts;
+
+    ctx.save();
+    ctx.translate(Math.round(x), Math.round(y));
+    if (tilt !== 0) ctx.rotate(tilt);
+    ctx.scale((flipX ? -1 : 1) * scaleX, scaleY);
 
     if (flash) {
       const fw = Math.min(128, sprite.width);
@@ -218,53 +292,49 @@ export class SnowbrawlRenderer {
     ctx.restore();
   }
 
-  _drawStructure(ctx, s) {
+  _drawStructure(ctx, s, time) {
     const spec = BUILD_ITEMS[s.type];
-    let spriteKey = spec.sprite;
-    if (s.type === "wall" && s.hp <= Math.ceil(s.maxHp / 2)) {
-      spriteKey = spec.damagedSprite;
+    const anim = getStructureRenderAnim(s, time);
+    const sheet = anim.sheetKey ? this.sheets[anim.sheetKey] : null;
+
+    let drawH = 44;
+    if (sheet) {
+      const scale = s.type === "trap" ? 0.92 : s.type === "catapult" ? 0.95 : 0.98;
+      const dw = Math.round(sheet.frameWidth * scale);
+      const dh = Math.round(sheet.frameHeight * scale);
+      drawH = dh;
+
+      const recoilY = s.recoil > 0 ? -Math.sin((s.recoil / 0.32) * Math.PI) * 3 : 0;
+      this._drawShadow(ctx, s.x, s.y + 11, Math.round(dw * 0.38), 7);
+      this._drawSheetFrame(ctx, sheet, anim.frameIndex, s.x, s.y + 14 + recoilY, dw, dh, {
+        flash: s.hitFlash > 0,
+        tilt: anim.tilt,
+        scaleX: anim.scaleX,
+        scaleY: anim.scaleY,
+      });
+    } else {
+      let spriteKey = spec.sprite;
+      if (s.type === "wall" && s.hp <= Math.ceil(s.maxHp / 2)) {
+        spriteKey = spec.damagedSprite;
+      }
+      const sp = this.sprites[spriteKey];
+      if (!sp) return;
+      const dw = s.type === "wall" ? 42 : sp.width;
+      const dh = s.type === "wall" ? 26 : sp.height;
+      drawH = dh;
+      this._drawShadow(ctx, s.x, s.y + 11, Math.round(dw * 0.42), 7);
+      this._drawSpriteWithFlash(ctx, sp, s.x, s.y + 14, dw, dh, {
+        flash: s.hitFlash > 0,
+        tilt: anim.tilt,
+        scaleX: anim.scaleX,
+        scaleY: anim.scaleY,
+      });
     }
-    const sp = this.sprites[spriteKey];
-    if (!sp) return;
 
-    const wobbleAngle = s.wobble > 0 ? Math.sin(s.wobble * 45) * 0.14 : 0;
-    const recoilY = s.recoil > 0 ? -Math.sin((s.recoil / 0.35) * Math.PI) * 5 : 0;
-    const springY = s.springAnim > 0 ? -Math.sin((s.springAnim / 0.45) * Math.PI) * 14 : 0;
-
-    let dw = sp.width;
-    let dh = sp.height;
-    if (s.type === "wall") {
-      dw = 42;
-      dh = 26;
-    } else if (s.type === "trap") {
-      dw = 34;
-      dh = 34;
-    } else if (s.type === "catapult") {
-      dw = 44;
-      dh = 46;
-    } else if (s.type === "snowman") {
-      dw = 36;
-      dh = 48;
-    }
-
-    this._drawShadow(ctx, s.x, s.y + 11, Math.round(dw * 0.42), 7);
-    this._drawSpriteWithFlash(
-      ctx,
-      sp,
-      s.x,
-      s.y + 14 + recoilY + springY,
-      dw,
-      dh,
-      s.hitFlash > 0,
-      false,
-      wobbleAngle
-    );
-
-    // Subtle HP pips when damaged
     if (s.hp < s.maxHp) {
       const barW = 28;
       const bx = Math.round(s.x - barW / 2);
-      const by = Math.round(s.y - dh + 6);
+      const by = Math.round(s.y - drawH + 8);
       ctx.fillStyle = "#162038";
       ctx.fillRect(bx - 1, by - 1, barW + 2, 6);
       ctx.fillStyle = "#3a4c70";
@@ -280,9 +350,8 @@ export class SnowbrawlRenderer {
     const bob = Math.round(Math.sin(pk.bob) * 4);
     if (pk.life < 2.5 && Math.floor(pk.life * 10) % 2 === 0) return;
 
-    this._drawShadow(ctx, pk.x, pk.y + 8, 10, 4);
+    this._drawShadow(ctx, pk.x, pk.y + 8, 10 - bob * 0.4, 4);
 
-    // Subtle golden sparkle halo
     ctx.fillStyle =
       pk.type === "cocoa" ? "rgba(255, 118, 144, 0.25)" : "rgba(255, 214, 70, 0.30)";
     ctx.beginPath();
@@ -300,44 +369,45 @@ export class SnowbrawlRenderer {
 
   _drawPlayer(ctx, engine) {
     const p = engine.player;
-    const sp = this.sprites.player_brian;
-    if (!sp) return;
-
-    // Invulnerability blink
     if (p.invulnTimer > 0 && Math.floor(p.invulnTimer * 14) % 2 === 0) {
       return;
     }
 
-    const moving = Math.hypot(p.vx, p.vy) > 5;
-    const bobY = moving ? Math.abs(Math.sin(p.walkCycle)) * -4 : Math.sin(engine.time * 3) * -1;
-    const tilt = moving ? Math.sin(p.walkCycle) * 0.08 : 0;
-    const lunge = p.throwAnim > 0 ? Math.sin((p.throwAnim / 0.22) * Math.PI) * 4 : 0;
-    const flipX = p.facingX < -0.15;
+    const anim = getPlayerRenderAnim(engine);
+    const sheet = this.sheets[anim.sheetKey];
+    const flipX = p.faceDir < 0;
+    const lunge = p.throwAnim > 0 ? Math.sin((p.throwAnim / 0.26) * Math.PI) * 5 : 0;
 
     this._drawShadow(ctx, p.x, p.y + 10, 14, 6);
 
-    // Golden rock aura when powerup is active!
     if (p.goldRockTimer > 0) {
       ctx.strokeStyle = "#ffd166";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(Math.round(p.x), Math.round(p.y + 9), 18, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(Math.round(p.x), Math.round(p.y + 9), 19, 8, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    const dw = 28;
-    const dh = 52;
-    this._drawSpriteWithFlash(
-      ctx,
-      sp,
-      p.x + p.facingX * lunge,
-      p.y + 13 + bobY + p.facingY * lunge * 0.5,
-      dw,
-      dh,
-      p.hitFlash > 0,
-      flipX,
-      tilt
-    );
+    if (sheet) {
+      const dw = sheet.frameWidth;
+      const dh = sheet.frameHeight;
+      this._drawSheetFrame(
+        ctx,
+        sheet,
+        anim.frameIndex,
+        p.x + p.facingX * lunge,
+        p.y + 13 + anim.offsetY + p.facingY * lunge * 0.4,
+        dw,
+        dh,
+        {
+          flash: p.hitFlash > 0,
+          flipX,
+          tilt: anim.tilt * p.faceDir,
+          scaleX: anim.scaleX,
+          scaleY: anim.scaleY,
+        }
+      );
+    }
 
     // Charge rock-snowball gauge below Brian
     if (engine.charging && engine.phase === "combat") {
@@ -353,45 +423,32 @@ export class SnowbrawlRenderer {
   }
 
   _drawEnemy(ctx, e, time) {
-    const spec = ENEMY_TYPES[e.type];
-    const sp = this.sprites[spec.sprite];
-    if (!sp) return;
+    const anim = getEnemyRenderAnim(e, time);
+    const sheet = this.sheets[anim.sheetKey];
+    if (!sheet) return;
 
-    const bobY = e.isBoss
-      ? Math.sin(e.walkCycle * 1.4) * 1.5
-      : Math.abs(Math.sin(e.walkCycle)) * -3.5;
-    const tilt = e.isBoss
-      ? e.bossState === "windup"
-        ? Math.sin(time * 42) * 0.08
-        : 0
-      : Math.sin(e.walkCycle) * 0.08;
-    const flipX = e.isBoss ? e.bossDir < 0 : e.vx < -8;
+    const flipX = e.isBoss ? e.bossDir < 0 : e.faceDir < 0;
+    const scale = e.isBoss ? 1.06 : 1.0;
+    const dw = Math.round(sheet.frameWidth * scale);
+    const dh = Math.round(sheet.frameHeight * scale);
 
-    const scale = e.isBoss ? 1.08 : 1.02;
-    const dw = Math.round(sp.width * scale);
-    const dh = Math.round(sp.height * scale);
+    this._drawShadow(ctx, e.x, e.y + 10, e.isBoss ? 34 : 14, e.isBoss ? 11 : 6);
 
-    this._drawShadow(ctx, e.x, e.y + 10, Math.round(dw * 0.4), e.isBoss ? 11 : 6);
-
-    // Boss warning glow during windup/charge
     if (e.isBoss && (e.bossState === "windup" || e.bossState === "charge")) {
-      ctx.fillStyle = "rgba(255, 89, 94, 0.25)";
+      ctx.fillStyle =
+        e.bossState === "charge" ? "rgba(255, 89, 94, 0.30)" : "rgba(255, 209, 102, 0.28)";
       ctx.beginPath();
-      ctx.ellipse(Math.round(e.x), Math.round(e.y + 8), 42, 16, 0, 0, Math.PI * 2);
+      ctx.ellipse(Math.round(e.x), Math.round(e.y + 8), 46, 17, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    this._drawSpriteWithFlash(
-      ctx,
-      sp,
-      e.x,
-      e.y + 13 + bobY,
-      dw,
-      dh,
-      e.hitFlash > 0,
+    this._drawSheetFrame(ctx, sheet, anim.frameIndex, e.x, e.y + 13 + anim.offsetY, dw, dh, {
+      flash: e.hitFlash > 0,
       flipX,
-      tilt
-    );
+      tilt: anim.tilt,
+      scaleX: anim.scaleX,
+      scaleY: anim.scaleY,
+    });
 
     // Dizzy orbiting pixel stars when stunned by Spring Trap!
     if (e.stunTimer > 0) {
@@ -406,7 +463,6 @@ export class SnowbrawlRenderer {
       }
     }
 
-    // Mini health bar for damaged multi-HP non-boss enemies (e.g. Bully Giant)
     if (!e.isBoss && e.maxHp > 1 && e.hp < e.maxHp) {
       const barW = 28;
       const bx = Math.round(e.x - barW / 2);
@@ -424,31 +480,47 @@ export class SnowbrawlRenderer {
 
     for (const pr of engine.projectiles) {
       const x = Math.round(pr.x);
-      const y = Math.round(pr.y);
-      const shadowOffset = pr.kind === "boulder" ? 16 : 9;
+      const groundY = Math.round(pr.y);
+      const t = Math.max(0, Math.min(1, 1 - pr.life / (pr.maxLife || 1)));
+      const arcZ = Math.round(Math.sin(t * Math.PI) * (pr.arcPeak || 0));
+      const y = groundY - arcZ;
+      const shadowOffset = pr.kind === "boulder" ? 12 : 9;
+      const shadowScale = Math.max(0.55, 1 - arcZ / 95);
 
-      this._drawShadow(ctx, x, y + shadowOffset, pr.radius - 1, 3);
+      this._drawShadow(
+        ctx,
+        x,
+        groundY + shadowOffset,
+        Math.round((pr.radius - 1) * shadowScale),
+        Math.max(2, Math.round(3.5 * shadowScale))
+      );
+
+      ctx.save();
+      ctx.translate(x, y);
+      if (pr.team === "player") {
+        ctx.rotate(pr.spin);
+      }
 
       if (pr.kind === "goldrock" && goldSprite) {
-        ctx.drawImage(goldSprite, x - 11, y - 11, 22, 22);
+        ctx.drawImage(goldSprite, -11, -11, 22, 22);
       } else if ((pr.kind === "rockball" || pr.kind === "boulder") && rockSprite) {
         const sz = pr.kind === "boulder" ? 24 : 18;
-        ctx.drawImage(rockSprite, x - sz / 2, y - sz / 2, sz, sz);
+        ctx.drawImage(rockSprite, -sz / 2, -sz / 2, sz, sz);
       } else if (pr.team === "player" && rockSprite) {
-        ctx.drawImage(rockSprite, x - 7, y - 7, 14, 14);
+        ctx.drawImage(rockSprite, -7, -7, 14, 14);
       } else {
-        // Enemy snowball: crisp dark navy outlined pixel circle with ice-blue shading
         ctx.fillStyle = "#16203e";
         ctx.beginPath();
-        ctx.arc(x, y, pr.radius + 1.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, pr.radius + 1.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = "#f2f9ff";
         ctx.beginPath();
-        ctx.arc(x, y, pr.radius, 0, Math.PI * 2);
+        ctx.arc(0, 0, pr.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = "#ffccd5";
-        ctx.fillRect(x - 2, y - 2, 3, 3);
+        ctx.fillRect(-2, -2, 3, 3);
       }
+      ctx.restore();
     }
   }
 
@@ -491,19 +563,22 @@ export class SnowbrawlRenderer {
 
   _drawAimReticle(ctx, engine, input) {
     if (!input.mouse.active || !input.mouse.inside) return;
+    if (input.mouse.lastPointerType === "touch" && !input.mouse.leftDown) return;
     const x = Math.round(input.mouse.x);
     const y = Math.round(input.mouse.y);
+    const charged = engine.charging && engine.chargeTime >= 0.42;
+    const r = charged ? 10 + Math.sin(engine.time * 24) * 1.5 : 8;
     ctx.save();
     ctx.strokeStyle = "#141d38";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = engine.charging && engine.chargeTime >= 0.42 ? "#ffd166" : "#ff595e";
+    ctx.strokeStyle = charged ? "#ffd166" : "#ff595e";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(x - 1, y - 1, 2, 2);

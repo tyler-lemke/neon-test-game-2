@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <title>SNOWBRAWL — 16-Bit Pixel Fort Defense</title>
   <link rel="icon" type="image/png" href="./assets/sprites/player_brian.png" />
   <link rel="stylesheet" href="./style.css" />
@@ -36,6 +42,7 @@
           <span class="stat-label">BEST</span>
           <span id="hud-best" class="stat-value">0</span>
         </div>
+        <button id="btn-touch" class="pixel-btn small" type="button" aria-pressed="false">TOUCH: OFF</button>
         <button id="btn-mute" class="pixel-btn small" type="button">SFX: ON</button>
         <button id="btn-pause" class="pixel-btn small" type="button">PAUSE</button>
       </div>
@@ -44,6 +51,23 @@
     <!-- Main 640x480 Pixel Art Stage -->
     <section class="stage-frame">
       <canvas id="game-canvas" width="640" height="480" aria-label="Snowbrawl playfield"></canvas>
+
+      <!-- On-Screen Touch Controls (Auto-enabled on iPad/Touch or via TOUCH toggle) -->
+      <div id="touch-controls" class="touch-controls hidden" aria-label="Touch controls">
+        <div id="touch-joystick" class="touch-joystick" role="slider" aria-label="Move joystick">
+          <div class="joystick-ring">
+            <div class="joystick-cross-h"></div>
+            <div class="joystick-cross-v"></div>
+            <div id="touch-stick-knob" class="joystick-knob"></div>
+          </div>
+          <span class="touch-label">MOVE</span>
+        </div>
+
+        <button id="btn-touch-throw" class="touch-action-btn" type="button" aria-label="Throw or charge snowball">
+          <span id="touch-throw-title" class="touch-btn-title">THROW</span>
+          <span id="touch-throw-sub" class="touch-btn-sub">HOLD = MEGA</span>
+        </button>
+      </div>
 
       <!-- Title Screen Overlay -->
       <div id="title-overlay" class="overlay title-overlay" role="dialog" aria-label="Snowbrawl Title Screen">
@@ -75,10 +99,10 @@
           </div>
 
           <div class="controls-legend">
-            <span><strong>WASD / ARROWS</strong> Move</span>
-            <span><strong>1–4 / CLICK</strong> Build Fort</span>
-            <span><strong>CLICK / SPACE</strong> Throw (Hold = Mega Rock!)</span>
-            <span><strong>ENTER</strong> Launch Wave</span>
+            <span><strong>WASD / STICK</strong> Move</span>
+            <span><strong>1–4 / TAP</strong> Build Fort</span>
+            <span><strong>TAP / HOLD</strong> Throw (Hold = Mega Rock!)</span>
+            <span><strong>ENTER / FIGHT</strong> Launch Wave</span>
           </div>
         </div>
       </div>
@@ -170,11 +194,20 @@
             <span class="build-cost">45❄</span>
           </span>
         </button>
+
+        <button id="build-refund" class="build-card refund-card" type="button" title="Refund Tool: Tap or click placed structures to get Snow Points back">
+          <span class="hotkey">X</span>
+          <span class="refund-glyph" aria-hidden="true">↺</span>
+          <span class="build-meta">
+            <span class="build-name">REFUND</span>
+            <span class="build-cost">100%</span>
+          </span>
+        </button>
       </div>
 
       <div class="action-col">
-        <button id="btn-start-wave" class="pixel-btn fight-btn" type="button">FIGHT NOW! [ENTER]</button>
-        <div id="combat-tip" class="combat-tip">CLICK / SPACE to place fort • ENTER to fight!</div>
+        <button id="btn-start-wave" class="pixel-btn fight-btn" type="button">FIGHT NOW!</button>
+        <div id="combat-tip" class="combat-tip">CLICK/SPACE: Place • RIGHT-CLICK/X: Refund • ENTER: Fight</div>
       </div>
     </footer>
   </main>

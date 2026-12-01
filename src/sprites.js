@@ -18,22 +18,37 @@ export const SPRITE_MANIFEST = {
   ui_heart: "./assets/sprites/ui_heart.png",
 };
 
-export async function loadAllSprites() {
-  const entries = Object.entries(SPRITE_MANIFEST);
-  const loaded = {};
-  await Promise.all(
-    entries.map(
-      ([key, src]) =>
-        new Promise((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => {
-            loaded[key] = img;
-            resolve();
-          };
-          img.onerror = () => reject(new Error(`Failed to load sprite: ${key} (${src})`));
-          img.src = src;
-        })
-    )
-  );
-  return loaded;
+function loadImage(src, label) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Failed to load image: ${label} (${src})`));
+    img.src = src;
+  });
+}
+
+export async function loadAllAssets() {
+  const sprites = {};
+  const sheets = {};
+
+  const spritePromises = Object.entries(SPRITE_MANIFEST).map(async ([key, src]) => {
+    sprites[key] = await loadImage(src, key);
+  });
+
+  const manifestRes = await fetch("./assets/sprites/sheets/manifest.json", { cache: "no-cache" });
+  if (!manifestRes.ok) {
+    throw new Error(`Failed to load sprite sheet manifest (${manifestRes.status})`);
+  }
+  const sheetManifest = await manifestRes.json();
+
+  const sheetPromises = Object.entries(sheetManifest).map(async ([key, meta]) => {
+    const image = await loadImage(meta.src, key);
+    sheets[key] = {
+      ...meta,
+      image,
+    };
+  });
+
+  await Promise.all([...spritePromises, ...sheetPromises]);
+  return { sprites, sheets };
 }

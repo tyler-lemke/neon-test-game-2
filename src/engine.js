@@ -54,6 +54,7 @@ export class SnowbrawlEngine {
     this.kidsDefeated = 0;
 
     this.selectedBuild = "wall";
+    this.refundMode = false;
     this.prepTimer = PREP_DURATION;
     this.waveClearTimer = 0;
     this.waveElapsed = 0;
@@ -74,6 +75,7 @@ export class SnowbrawlEngine {
     this.projectiles = [];
     this.pickups = [];
     this.particles = [];
+    this.impactRings = [];
     this.floatingTexts = [];
     this.footprints = [];
     this.snowAngels = [];
@@ -115,12 +117,14 @@ export class SnowbrawlEngine {
       vy: 0,
       facingX: 0,
       facingY: -1,
+      faceDir: 1, // 1 = right, -1 = left (avoids flicker on vertical movement)
       radius: 15,
       speed: 162,
       hp: maxHp,
       maxHp,
       invulnTimer: 0,
-      walkCycle: 0,
+      animTime: 0,
+      animState: "idle", // "idle" | "walk" | "charge" | "throw"
       throwAnim: 0,
       hitFlash: 0,
       goldRockTimer: 0,
@@ -162,6 +166,7 @@ export class SnowbrawlEngine {
     this.projectiles = [];
     this.pickups = [];
     this.particles = [];
+    this.impactRings = [];
     this.floatingTexts = [];
     this.footprints = [];
     this.snowAngels = [];
@@ -208,8 +213,14 @@ export class SnowbrawlEngine {
   selectBuild(buildId) {
     if (BUILD_ITEMS[buildId]) {
       this.selectedBuild = buildId;
+      this.refundMode = false;
       this.onStateChange?.();
     }
+  }
+
+  toggleRefundMode(force) {
+    this.refundMode = typeof force === "boolean" ? force : !this.refundMode;
+    this.onStateChange?.();
   }
 
   selectBuildByIndex(idx) {
@@ -225,6 +236,7 @@ export class SnowbrawlEngine {
 
   _enterPrepPhase() {
     this.phase = "prep";
+    this.refundMode = false;
     this.prepTimer = PREP_DURATION;
     this.projectiles = [];
     this.charging = false;
@@ -237,6 +249,7 @@ export class SnowbrawlEngine {
   startWaveNow() {
     if (this.screen !== "playing" || this.paused || this.phase !== "prep") return;
     this.phase = "combat";
+    this.refundMode = false;
     this.waveElapsed = 0;
     const cfg = getWaveConfig(this.wave);
     this.spawnQueue = cfg.spawns.map((s) => ({ ...s, spawned: false }));
@@ -269,7 +282,6 @@ export class SnowbrawlEngine {
     if (input.mouse.active && input.mouse.inside) {
       return worldToTile(input.mouse.x, input.mouse.y);
     }
-    // Keyboard-only fallback: tile directly in front of Brian
     const fx = this.player.facingX;
     const fy = this.player.facingY;
     const tx = this.player.x + fx * GRID.tileSize;
@@ -313,14 +325,18 @@ export class SnowbrawlEngine {
       hp: item.maxHp,
       maxHp: item.maxHp,
       cost: item.cost,
-      cooldown: item.id === "catapult" ? 0.8 : 0,
+      cooldown: item.id === "catapult" ? 0.65 : 0,
       recoil: 0,
       hitFlash: 0,
       wobble: 0,
       springAnim: 0,
+      buildPop: 0.28,
+      animState: item.id === "catapult" ? "loaded" : item.id === "trap" ? "armed" : "idle",
+      animTimer: 0,
     });
     audio.playBuild();
-    this._spawnSnowBurst(pos.x, pos.y, 10, "#e6f5ff");
+    this._spawnSnowBurst(pos.x, pos.y, 12, "#e6f5ff");
+    this._spawnImpactRing(pos.x, pos.y + 4, 26, "#9be2ff", 0.28);
     this._spawnFloatingText(pos.x, pos.y - 24, `-${item.cost} SNOW`, "#9be2ff");
     this.onStateChange?.();
     return true;
@@ -342,8 +358,19 @@ export class SnowbrawlEngine {
   handlePrimaryDown(source, input) {
     if (this.screen !== "playing" || this.paused) return;
     if (this.phase === "prep") {
-      const tile = this.getPlacementTile(input);
-      this.tryPlaceStructure(tile.col, tile.row);
+      // Right-thumb touch button places/refunds directly in front of Brian; direct canvas tap uses tapped tile
+      const tile =
+        source === "touch-btn"
+          ? worldToTile(
+              this.player.x + this.player.facingX * GRID.tileSize,
+              this.player.y + this.player.facingY * GRID.tileSize
+            )
+          : this.getPlacementTile(input);
+      if (this.refundMode) {
+        this.tryRefundStructure(tile.col, tile.row);
+      } else {
+        this.tryPlaceStructure(tile.col, tile.row);
+      }
       return;
     }
     if (this.phase === "combat") {
@@ -369,13 +396,27 @@ export class SnowbrawlEngine {
     this.tryRefundStructure(tile.col, tile.row);
   }
 
+  _findNearestEnemyInYard() {
+    let best = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (e.y < 42) continue;
+      const d = dist(this.player.x, this.player.y, e.x, e.y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
   _firePlayerSnowball(charged, source, input) {
     if (this.fireCooldown > 0) return;
 
     let aimX = this.player.facingX;
     let aimY = this.player.facingY;
 
-    if (source === "mouse" && input.mouse.active) {
+    if ((source === "mouse" || source === "touch") && input.mouse.active) {
       const dx = input.mouse.x - this.player.x;
       const dy = input.mouse.y - (this.player.y - 10);
       const len = Math.hypot(dx, dy);
@@ -383,8 +424,21 @@ export class SnowbrawlEngine {
         aimX = dx / len;
         aimY = dy / len;
       }
+    } else if (source === "touch-btn") {
+      // Twin-stick arcade convenience: right-thumb THROW auto-aims at nearest active enemy in yard!
+      const nearest = this._findNearestEnemyInYard();
+      if (nearest) {
+        const dx = nearest.x - this.player.x;
+        const dy = nearest.y - 8 - (this.player.y - 10);
+        const len = Math.hypot(dx, dy) || 1;
+        aimX = dx / len;
+        aimY = dy / len;
+      } else {
+        const len = Math.hypot(aimX, aimY) || 1;
+        aimX /= len;
+        aimY /= len;
+      }
     } else {
-      // Keyboard throw: aim along facing direction (or slight auto-assist toward enemy in narrow cone)
       const len = Math.hypot(aimX, aimY) || 1;
       aimX /= len;
       aimY /= len;
@@ -392,29 +446,41 @@ export class SnowbrawlEngine {
 
     this.player.facingX = aimX;
     this.player.facingY = aimY;
-    this.player.throwAnim = 0.22;
+    if (Math.abs(aimX) > 0.12) {
+      this.player.faceDir = aimX >= 0 ? 1 : -1;
+    }
+    this.player.throwAnim = 0.26;
+    this.player.animState = "throw";
 
     const gold = this.player.goldRockTimer > 0;
     const isHeavy = charged || gold;
     const speed = isHeavy ? 385 : 335;
     const damage = isHeavy ? 2 : 1;
     const radius = isHeavy ? 10 : 7;
+    const life = 1.8;
 
     this.projectiles.push({
       id: this.nextId++,
       team: "player",
       kind: gold ? "goldrock" : isHeavy ? "rockball" : "snowball",
-      x: this.player.x + aimX * 14,
-      y: this.player.y - 8 + aimY * 14,
+      x: this.player.x + aimX * 16,
+      y: this.player.y - 10 + aimY * 14,
       vx: aimX * speed,
       vy: aimY * speed,
       radius,
       damage,
       knockback: isHeavy ? 145 : 75,
       splashRadius: 0,
-      life: 1.8,
+      life,
+      maxLife: life,
+      arcPeak: isHeavy ? 10 : 5,
+      trailTimer: 0,
       spin: 0,
     });
+
+    if (isHeavy) {
+      this._spawnSnowBurst(this.player.x + aimX * 14, this.player.y - 10, 6, gold ? "#ffd166" : "#d9f3ff");
+    }
 
     this.fireCooldown = gold ? 0.14 : 0.22;
     audio.playThrow(isHeavy);
@@ -428,6 +494,7 @@ export class SnowbrawlEngine {
     this._triggerShake(0.26, 7);
     audio.playPlayerHit();
     this._spawnSnowBurst(this.player.x, this.player.y - 10, 14, "#ffffff");
+    this._spawnImpactRing(this.player.x, this.player.y - 6, 30, "#ff595e", 0.3);
     this._spawnFloatingText(this.player.x, this.player.y - 34, "OUCH!", "#ff595e");
 
     if (this.player.hp <= 0) {
@@ -449,19 +516,30 @@ export class SnowbrawlEngine {
   _spawnSnowBurst(x, y, count = 10, color = "#ffffff") {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 35 + Math.random() * 120;
+      const spd = 35 + Math.random() * 125;
       this.particles.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 25,
-        gravity: 220,
+        vy: Math.sin(ang) * spd - 26,
+        gravity: 230,
         size: Math.random() < 0.45 ? 4 : 3,
         color,
-        life: 0.35 + Math.random() * 0.28,
-        maxLife: 0.63,
+        life: 0.34 + Math.random() * 0.28,
+        maxLife: 0.62,
       });
     }
+  }
+
+  _spawnImpactRing(x, y, maxRadius = 32, color = "#ffffff", duration = 0.32) {
+    this.impactRings.push({
+      x,
+      y,
+      maxRadius,
+      color,
+      life: duration,
+      maxLife: duration,
+    });
   }
 
   _spawnFloatingText(x, y, text, color = "#ffffff") {
@@ -481,7 +559,6 @@ export class SnowbrawlEngine {
       ARENA.gateMinX + 16 + Math.random() * (ARENA.gateMaxX - ARENA.gateMinX - 32);
     const spawnY = 44;
 
-    // Slight speed boost on deeper waves
     const waveSpeedBoost = 1 + Math.max(0, this.wave - 1) * 0.045;
 
     this.enemies.push({
@@ -491,6 +568,7 @@ export class SnowbrawlEngine {
       y: spawnY,
       vx: 0,
       vy: 0,
+      faceDir: 1,
       hp: spec.hp,
       maxHp: spec.hp,
       speed: spec.speed * waveSpeedBoost,
@@ -500,7 +578,9 @@ export class SnowbrawlEngine {
       strafeTimer: 1.2 + Math.random() * 1.4,
       stunTimer: 0,
       hitFlash: 0,
-      walkCycle: Math.random() * Math.PI * 2,
+      animTime: Math.random() * 2,
+      animState: spec.isBoss ? "drive" : "walk",
+      windupTelegraph: false,
       throwAnim: 0,
       knockVx: 0,
       knockVy: 0,
@@ -516,7 +596,6 @@ export class SnowbrawlEngine {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     this.time += safeDt;
 
-    // Ambient snowfall always moves for cozy winter feel
     const blizzardMult =
       this.screen === "playing" && getWaveConfig(this.wave).isBossWave ? 1.85 : 1;
     for (const f of this.snowflakes) {
@@ -584,18 +663,36 @@ export class SnowbrawlEngine {
     p.vx = dx * moveSpeed;
     p.vy = dy * moveSpeed;
 
-    if (dx !== 0 || dy !== 0) {
+    const moving = dx !== 0 || dy !== 0;
+    if (moving) {
       p.facingX = dx;
       p.facingY = dy;
-      p.walkCycle += dt * 13;
+      if (Math.abs(dx) > 0.05 && !this.charging && p.throwAnim <= 0) {
+        p.faceDir = dx >= 0 ? 1 : -1;
+      }
+      p.animTime += dt;
       p.footprintTimer -= dt;
       if (p.footprintTimer <= 0) {
         p.footprintTimer = 0.16;
         this.footprints.push({ x: p.x, y: p.y + 8, life: 3.5, maxLife: 3.5 });
       }
+    } else {
+      p.animTime = 0;
     }
 
-    // Separate X and Y axis movement with sliding structure collision
+    // Face aim target during combat charging for crisp throwing direction!
+    if (this.phase === "combat" && this.charging) {
+      if ((this.chargeSource === "mouse" || this.chargeSource === "touch") && input.mouse.active) {
+        const aimDx = input.mouse.x - p.x;
+        if (Math.abs(aimDx) > 4) p.faceDir = aimDx >= 0 ? 1 : -1;
+      } else if (this.chargeSource === "touch-btn") {
+        const nearest = this._findNearestEnemyInYard();
+        if (nearest && Math.abs(nearest.x - p.x) > 4) {
+          p.faceDir = nearest.x >= p.x ? 1 : -1;
+        }
+      }
+    }
+
     const nextX = clamp(p.x + p.vx * dt, ARENA.minX, ARENA.maxX);
     if (!this._collidesSolidStructure(nextX, p.y, p.radius - 2)) {
       p.x = nextX;
@@ -608,10 +705,34 @@ export class SnowbrawlEngine {
     // Charge throw timer during combat
     if (this.phase === "combat" && this.charging) {
       this.chargeTime = Math.min(1.2, this.chargeTime + dt);
-      // Auto rapid-fire if golden rock powerup is active while holding button!
+      // Emit subtle golden sparks once fully charged!
+      if (this.chargeTime >= 0.42 && Math.random() < 0.25) {
+        this.particles.push({
+          x: p.x - p.faceDir * 12 + (Math.random() - 0.5) * 8,
+          y: p.y - 18 + (Math.random() - 0.5) * 8,
+          vx: (Math.random() - 0.5) * 35,
+          vy: -25 - Math.random() * 25,
+          gravity: 40,
+          size: 3,
+          color: "#ffd166",
+          life: 0.22,
+          maxLife: 0.22,
+        });
+      }
       if (p.goldRockTimer > 0 && this.fireCooldown <= 0) {
         this._firePlayerSnowball(true, this.chargeSource, input);
       }
+    }
+
+    // Resolve player animation state cleanly
+    if (p.throwAnim > 0) {
+      p.animState = "throw";
+    } else if (this.phase === "combat" && this.charging && this.chargeTime > 0.08) {
+      p.animState = "charge";
+    } else if (moving) {
+      p.animState = "walk";
+    } else {
+      p.animState = "idle";
     }
   }
 
@@ -632,13 +753,31 @@ export class SnowbrawlEngine {
       if (s.wobble > 0) s.wobble = Math.max(0, s.wobble - dt);
       if (s.recoil > 0) s.recoil = Math.max(0, s.recoil - dt);
       if (s.springAnim > 0) s.springAnim = Math.max(0, s.springAnim - dt);
+      if (s.buildPop > 0) s.buildPop = Math.max(0, s.buildPop - dt);
       if (s.cooldown > 0) s.cooldown = Math.max(0, s.cooldown - dt);
+      if (s.animTimer > 0) s.animTimer = Math.max(0, s.animTimer - dt);
+
+      // Update structure animation states
+      if (s.type === "trap") {
+        s.animState = s.springAnim > 0 ? "sprung" : "armed";
+      } else if (s.type === "snowman" || s.type === "wall") {
+        s.animState = s.wobble > 0 ? "hit" : "idle";
+      } else if (s.type === "catapult") {
+        if (s.animState === "launch" && s.animTimer <= 0) {
+          s.animState = "empty";
+          s.animTimer = 0.42;
+        } else if (s.animState === "empty" && s.animTimer <= 0) {
+          s.animState = "reload";
+        } else if (s.animState === "reload" && s.cooldown <= 0.35) {
+          s.animState = "loaded";
+        }
+      }
 
       if (this.phase !== "combat") continue;
 
       const spec = BUILD_ITEMS[s.type];
 
-      // Snow Catapult auto-targeting
+      // Snow Catapult auto-targeting with 4-frame mechanical cycle + parabolic boulder arc!
       if (s.type === "catapult" && s.cooldown <= 0 && this.enemies.length > 0) {
         let best = null;
         let bestD = spec.range;
@@ -654,23 +793,30 @@ export class SnowbrawlEngine {
           const dy = best.y - s.y;
           const len = Math.hypot(dx, dy) || 1;
           const speed = 250;
+          const flightTime = clamp(len / speed, 0.35, 1.55);
           this.projectiles.push({
             id: this.nextId++,
             team: "player",
             kind: "boulder",
-            x: s.x,
-            y: s.y - 14,
+            x: s.x + 8,
+            y: s.y - 18,
             vx: (dx / len) * speed,
             vy: (dy / len) * speed,
             radius: 11,
             damage: spec.damage,
-            knockback: 180,
+            knockback: 185,
             splashRadius: spec.splashRadius,
-            life: 2.0,
+            life: flightTime + 0.35,
+            maxLife: flightTime + 0.35,
+            arcPeak: Math.min(54, 24 + len * 0.12),
+            trailTimer: 0,
             spin: 0,
           });
           s.cooldown = spec.fireRate;
-          s.recoil = 0.35;
+          s.recoil = 0.32;
+          s.animState = "launch";
+          s.animTimer = 0.16;
+          this._spawnSnowBurst(s.x + 8, s.y - 24, 6, "#e8f6ff");
           audio.playCatapult();
         }
       }
@@ -680,26 +826,28 @@ export class SnowbrawlEngine {
         for (const e of this.enemies) {
           if (dist(s.x, s.y, e.x, e.y) < spec.triggerRadius + e.radius * 0.5) {
             s.cooldown = spec.cooldown;
-            s.springAnim = 0.45;
+            s.springAnim = 0.52;
+            s.animState = "sprung";
             s.hp -= 1;
             const ang = Math.atan2(e.y - s.y, e.x - s.x);
             e.knockVx = Math.cos(ang) * spec.knockback;
-            e.knockVy = Math.min(-160, Math.sin(ang) * spec.knockback - 100);
+            e.knockVy = Math.min(-165, Math.sin(ang) * spec.knockback - 105);
             e.stunTimer = Math.max(e.stunTimer, e.isBoss ? 0.55 : spec.stunDuration);
+            this._spawnImpactRing(s.x, s.y - 4, 34, "#ffe066", 0.3);
             this._damageEnemy(e, spec.damage, "BOING!", "#ffe066");
             audio.playSpringTrap();
-            this._triggerShake(0.14, 4);
+            this._triggerShake(0.16, 4.5);
             break;
           }
         }
       }
     }
 
-    // Remove broken structures
     const before = this.structures.length;
     this.structures = this.structures.filter((s) => {
       if (s.hp <= 0) {
-        this._spawnSnowBurst(s.x, s.y, 14, "#dff4ff");
+        this._spawnSnowBurst(s.x, s.y, 16, "#dff4ff");
+        this._spawnImpactRing(s.x, s.y, 28, "#bfe8ff", 0.28);
         this._spawnFloatingText(s.x, s.y - 16, "CRUMBLE!", "#b7dfff");
         return false;
       }
@@ -721,7 +869,6 @@ export class SnowbrawlEngine {
   }
 
   _findEnemyTarget(enemy) {
-    // Snowman Decoy aggro check (iconic Snowbrawl mechanic!)
     let bestDecoy = null;
     let bestDist = Infinity;
     for (const s of this.structures) {
@@ -743,8 +890,8 @@ export class SnowbrawlEngine {
     for (const e of this.enemies) {
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.throwAnim > 0) e.throwAnim = Math.max(0, e.throwAnim - dt);
+      e.windupTelegraph = false;
 
-      // Apply knockback decay
       if (Math.hypot(e.knockVx, e.knockVy) > 5) {
         e.x = clamp(e.x + e.knockVx * dt, ARENA.minX, ARENA.maxX);
         e.y = clamp(e.y + e.knockVy * dt, 40, ARENA.maxY);
@@ -754,6 +901,7 @@ export class SnowbrawlEngine {
 
       if (e.stunTimer > 0) {
         e.stunTimer = Math.max(0, e.stunTimer - dt);
+        e.animState = "stun";
         continue;
       }
 
@@ -778,18 +926,15 @@ export class SnowbrawlEngine {
       let moveY = 0;
 
       if (e.y < ARENA.minY + 18) {
-        // Walk through the backyard gate into the arena first
         moveY = 1;
         moveX = (CANVAS_W / 2 - e.x) * 0.004;
       } else if (d > spec.preferredDist) {
         moveX = dx / d + (-dy / d) * 0.35 * e.strafeDir;
         moveY = dy / d + (dx / d) * 0.25 * e.strafeDir;
       } else if (d < spec.preferredDist * 0.62) {
-        // Slight backstep + lateral strafe
         moveX = (-dy / d) * 0.85 * e.strafeDir - (dx / d) * 0.3;
         moveY = (dx / d) * 0.55 * e.strafeDir - (dy / d) * 0.3;
       } else {
-        // Side-to-side strafe while pelting snowballs
         moveX = (-dy / d) * 0.8 * e.strafeDir;
         moveY = (dx / d) * 0.4 * e.strafeDir;
       }
@@ -798,32 +943,42 @@ export class SnowbrawlEngine {
       moveX /= mLen;
       moveY /= mLen;
 
-      const tryX = clamp(e.x + moveX * e.speed * dt, ARENA.minX, ARENA.maxX);
-      const tryY = clamp(e.y + moveY * e.speed * dt, 40, ARENA.maxY);
+      e.vx = moveX * e.speed;
+      e.vy = moveY * e.speed;
 
-      let blockedX = this._collidesSolidStructure(tryX, e.y, e.radius - 2);
-      let blockedY = this._collidesSolidStructure(e.x, tryY, e.radius - 2);
+      const tryX = clamp(e.x + e.vx * dt, ARENA.minX, ARENA.maxX);
+      const tryY = clamp(e.y + e.vy * dt, 40, ARENA.maxY);
+
+      const blockedX = this._collidesSolidStructure(tryX, e.y, e.radius - 2);
+      const blockedY = this._collidesSolidStructure(e.x, tryY, e.radius - 2);
 
       if (!blockedX) e.x = tryX;
       if (!blockedY) e.y = tryY;
       if (blockedX || blockedY) {
-        // Flank around walls
         e.strafeDir *= -1;
       }
 
-      e.walkCycle += dt * (e.type === "speedy" ? 15 : 10);
+      if (Math.abs(e.vx) > 8 && e.throwAnim <= 0) {
+        e.faceDir = e.vx >= 0 ? 1 : -1;
+      }
 
-      // Contact shove check against Brian
+      e.animTime += dt;
+
       if (dist(e.x, e.y, this.player.x, this.player.y) < e.radius + this.player.radius - 4) {
         this.damagePlayer(1);
       }
 
-      // Throw snowballs once inside the yard
+      // Throw snowballs once inside the yard (with crisp 0.22s pre-throw windup frame!)
       if (e.y >= ARENA.minY - 6) {
         e.fireTimer -= dt;
+        if (e.fireTimer > 0 && e.fireTimer <= 0.22) {
+          e.windupTelegraph = true;
+          if (Math.abs(dx) > 4) e.faceDir = dx >= 0 ? 1 : -1;
+        }
         if (e.fireTimer <= 0) {
           e.fireTimer = spec.fireCooldown * (0.85 + Math.random() * 0.3);
-          e.throwAnim = 0.24;
+          e.throwAnim = 0.28;
+          if (Math.abs(dx) > 4) e.faceDir = dx >= 0 ? 1 : -1;
           const baseAng = Math.atan2(target.y - e.y, target.x - e.x);
           const count = spec.spreadCount || 1;
           const spread = spec.spreadAngle || 0;
@@ -843,28 +998,36 @@ export class SnowbrawlEngine {
               knockback: 0,
               splashRadius: 0,
               life: 2.6,
+              maxLife: 2.6,
+              arcPeak: 4,
+              trailTimer: 0,
               spin: 0,
             });
           }
           audio.playThrow(false);
         }
       }
+
+      e.animState = e.throwAnim > 0 ? "throw" : e.windupTelegraph ? "windup" : "walk";
     }
   }
 
   _updateSnowplowBoss(boss, dt) {
     const spec = ENEMY_TYPES.snowplow;
-    boss.walkCycle += dt * 12;
+    boss.animTime += dt;
 
     if (boss.bossState === "enter") {
       boss.y += spec.speed * 1.15 * dt;
+      boss.animState = "drive";
       if (boss.y >= 132) {
         boss.y = 132;
         boss.bossState = "patrol";
         boss.bossTimer = 3.2;
       }
     } else if (boss.bossState === "patrol") {
+      boss.animState = "drive";
       boss.x += boss.bossDir * spec.speed * 1.25 * dt;
+      boss.faceDir = boss.bossDir;
       if (boss.x < ARENA.minX + 46) {
         boss.x = ARENA.minX + 46;
         boss.bossDir = 1;
@@ -873,7 +1036,6 @@ export class SnowbrawlEngine {
         boss.bossDir = -1;
       }
 
-      // 5-way snow spray
       boss.fireTimer -= dt;
       if (boss.fireTimer <= 0) {
         boss.fireTimer = spec.fireCooldown;
@@ -894,6 +1056,9 @@ export class SnowbrawlEngine {
             knockback: 0,
             splashRadius: 0,
             life: 2.5,
+            maxLife: 2.5,
+            arcPeak: 5,
+            trailTimer: 0,
             spin: 0,
           });
         }
@@ -903,31 +1068,37 @@ export class SnowbrawlEngine {
       boss.bossTimer -= dt;
       if (boss.bossTimer <= 0) {
         boss.bossState = "windup";
+        boss.animState = "windup";
         boss.bossTimer = 0.85;
-        this._spawnFloatingText(boss.x, boss.y - 44, "PLOW CHARGE!", "#ffd166");
+        this._spawnImpactRing(boss.x, boss.y + 8, 46, "#ffd166", 0.38);
+        this._spawnFloatingText(boss.x, boss.y - 46, "PLOW CHARGE!", "#ffd166");
       }
     } else if (boss.bossState === "windup") {
-      // Shakes & revs engine aiming horizontally toward Brian
+      boss.animState = "windup";
       boss.x = clamp(
         boss.x + Math.sign(this.player.x - boss.x) * 40 * dt,
         ARENA.minX + 46,
         ARENA.maxX - 46
       );
+      if (Math.random() < 0.35) {
+        this._spawnSnowBurst(boss.x + boss.bossDir * 16, boss.y + 18, 1, "#ffd166");
+      }
       boss.bossTimer -= dt;
       if (boss.bossTimer <= 0) {
         boss.bossState = "charge";
-        this._triggerShake(0.2, 5);
+        boss.animState = "charge";
+        this._triggerShake(0.22, 5.5);
       }
     } else if (boss.bossState === "charge") {
+      boss.animState = "charge";
       boss.y += spec.chargeSpeed * dt;
-      if (Math.random() < 0.45) {
-        this._spawnSnowBurst(boss.x, boss.y + 24, 2, "#e8f6ff");
+      if (Math.random() < 0.65) {
+        this._spawnSnowBurst(boss.x + (Math.random() - 0.5) * 40, boss.y + 22, 2, "#e8f6ff");
       }
-      // Smash structures in the plow's path!
       for (const s of this.structures) {
         if (dist(boss.x, boss.y + 12, s.x, s.y) < boss.radius + 16) {
           s.hp = 0;
-          this._triggerShake(0.18, 6);
+          this._triggerShake(0.2, 6.5);
           audio.playSnowHit();
         }
       }
@@ -935,6 +1106,7 @@ export class SnowbrawlEngine {
         boss.bossState = "retreat";
       }
     } else if (boss.bossState === "retreat") {
+      boss.animState = "drive";
       boss.y -= spec.speed * 1.45 * dt;
       if (boss.y <= 132) {
         boss.y = 132;
@@ -943,7 +1115,6 @@ export class SnowbrawlEngine {
       }
     }
 
-    // Boss contact hits Brian
     if (dist(boss.x, boss.y, this.player.x, this.player.y) < boss.radius + this.player.radius - 6) {
       this.damagePlayer(1);
     }
@@ -952,7 +1123,7 @@ export class SnowbrawlEngine {
   _damageEnemy(enemy, amount, popup = "BONK!", popupColor = "#ffffff") {
     enemy.hp -= amount;
     enemy.hitFlash = 0.16;
-    this._spawnSnowBurst(enemy.x, enemy.y - 10, 8, "#ffffff");
+    this._spawnSnowBurst(enemy.x, enemy.y - 10, 9, "#ffffff");
     this._spawnFloatingText(enemy.x, enemy.y - 26, popup, popupColor);
 
     if (enemy.hp <= 0) {
@@ -965,7 +1136,8 @@ export class SnowbrawlEngine {
       this._saveHighScore();
 
       audio.playEnemyKO();
-      this._spawnSnowBurst(enemy.x, enemy.y - 8, enemy.isBoss ? 28 : 16, "#ffffff");
+      this._spawnSnowBurst(enemy.x, enemy.y - 8, enemy.isBoss ? 34 : 18, "#ffffff");
+      this._spawnImpactRing(enemy.x, enemy.y - 4, enemy.isBoss ? 72 : 34, "#ffe87a", 0.36);
       this._spawnFloatingText(enemy.x, enemy.y - 34, `KO! +${pts}`, "#ffe87a");
 
       if (enemy.isBoss) {
@@ -974,7 +1146,6 @@ export class SnowbrawlEngine {
         this.snowAngels.push({ x: enemy.x, y: enemy.y, life: 7.0, maxLife: 7.0 });
       }
 
-      // Chance to drop Hot Cocoa or Golden Rock pickup
       const roll = Math.random();
       if (enemy.isBoss || roll < 0.22) {
         const dropType =
@@ -1002,7 +1173,28 @@ export class SnowbrawlEngine {
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
       pr.life -= dt;
-      pr.spin += dt * 10;
+      pr.spin += dt * (pr.kind === "boulder" ? 8 : 13);
+
+      // Icy / golden motion trails behind heavy projectiles
+      if (pr.kind === "boulder" || pr.kind === "rockball" || pr.kind === "goldrock") {
+        pr.trailTimer -= dt;
+        if (pr.trailTimer <= 0) {
+          pr.trailTimer = pr.kind === "boulder" ? 0.04 : 0.055;
+          const t = 1 - pr.life / (pr.maxLife || 1);
+          const arcZ = Math.sin(clamp(t, 0, 1) * Math.PI) * (pr.arcPeak || 0);
+          this.particles.push({
+            x: pr.x + (Math.random() - 0.5) * 4,
+            y: pr.y - arcZ + (Math.random() - 0.5) * 4,
+            vx: -pr.vx * 0.08,
+            vy: -pr.vy * 0.08,
+            gravity: 30,
+            size: pr.kind === "boulder" ? 4 : 3,
+            color: pr.kind === "goldrock" ? "#ffd166" : "#d9f3ff",
+            life: 0.2,
+            maxLife: 0.2,
+          });
+        }
+      }
 
       if (
         pr.life <= 0 ||
@@ -1030,10 +1222,10 @@ export class SnowbrawlEngine {
             const color = pr.kind === "goldrock" ? "#ffd166" : "#ffffff";
             this._damageEnemy(e, pr.damage, label, color);
 
-            // Catapult boulder splash damage!
             if (pr.splashRadius > 0) {
-              this._triggerShake(0.16, 4);
-              this._spawnSnowBurst(pr.x, pr.y, 18, "#d9f2ff");
+              this._triggerShake(0.18, 4.5);
+              this._spawnSnowBurst(pr.x, pr.y, 20, "#d9f2ff");
+              this._spawnImpactRing(pr.x, pr.y, pr.splashRadius + 8, "#9be2ff", 0.34);
               for (const other of [...this.enemies]) {
                 if (other.id === e.id) continue;
                 const d = dist(pr.x, pr.y, other.x, other.y);
@@ -1046,7 +1238,6 @@ export class SnowbrawlEngine {
           }
         }
       } else {
-        // Enemy snowball: check fort structures first (Walls, Snowmen, Catapults block enemy snowballs!)
         for (const s of this.structures) {
           const spec = BUILD_ITEMS[s.type];
           if (!spec.blocksEnemyShots) continue;
@@ -1054,17 +1245,17 @@ export class SnowbrawlEngine {
             hit = true;
             s.hp -= 1;
             s.hitFlash = 0.16;
-            s.wobble = 0.28;
+            s.wobble = s.type === "snowman" ? 0.44 : 0.28;
+            s.animState = "hit";
             audio.playSnowHit();
-            this._spawnSnowBurst(pr.x, pr.y, 8, "#e6f5ff");
+            this._spawnSnowBurst(pr.x, pr.y, 9, "#e6f5ff");
             if (s.type === "snowman") {
-              this._spawnFloatingText(s.x, s.y - 28, "BLOCKED!", "#9be2ff");
+              this._spawnFloatingText(s.x, s.y - 30, "BLOCKED!", "#9be2ff");
             }
             break;
           }
         }
 
-        // Check player hit
         if (!hit && dist(pr.x, pr.y, this.player.x, this.player.y - 8) < pr.radius + this.player.radius - 3) {
           hit = true;
           this.damagePlayer(1);
@@ -1099,7 +1290,8 @@ export class SnowbrawlEngine {
           this.player.goldRockTimer = 6.0;
           this._spawnFloatingText(pk.x, pk.y - 20, "GOLD ROCKS!", "#ffd166");
         }
-        this._spawnSnowBurst(pk.x, pk.y, 10, "#ffe87a");
+        this._spawnSnowBurst(pk.x, pk.y, 12, "#ffe87a");
+        this._spawnImpactRing(pk.x, pk.y, 30, "#ffe87a", 0.3);
         this.onStateChange?.();
         continue;
       }
@@ -1140,6 +1332,11 @@ export class SnowbrawlEngine {
       return pt.life > 0;
     });
 
+    this.impactRings = this.impactRings.filter((r) => {
+      r.life -= dt;
+      return r.life > 0;
+    });
+
     this.floatingTexts = this.floatingTexts.filter((ft) => {
       ft.life -= dt;
       ft.y -= 28 * dt;
@@ -1172,15 +1369,20 @@ export class SnowbrawlEngine {
       kidsDefeated: this.kidsDefeated,
       prepTimer: Number(this.prepTimer.toFixed(2)),
       selectedBuild: this.selectedBuild,
+      refundMode: this.refundMode,
       player: {
         x: Math.round(this.player.x),
         y: Math.round(this.player.y),
         hp: this.player.hp,
         maxHp: this.player.maxHp,
+        faceDir: this.player.faceDir,
+        animState: this.player.animState,
         invulnTimer: Number(this.player.invulnTimer.toFixed(2)),
         goldRockTimer: Number(this.player.goldRockTimer.toFixed(2)),
       },
-      boss: boss ? { hp: boss.hp, maxHp: boss.maxHp, state: boss.bossState } : null,
+      boss: boss
+        ? { hp: boss.hp, maxHp: boss.maxHp, state: boss.bossState, animState: boss.animState }
+        : null,
       structures: this.structures.map((s) => ({
         id: s.id,
         type: s.type,
@@ -1189,6 +1391,7 @@ export class SnowbrawlEngine {
         x: s.x,
         y: s.y,
         hp: s.hp,
+        animState: s.animState,
       })),
       enemies: this.enemies.map((e) => ({
         id: e.id,
@@ -1196,6 +1399,7 @@ export class SnowbrawlEngine {
         x: Math.round(e.x),
         y: Math.round(e.y),
         hp: e.hp,
+        animState: e.animState,
         stunTimer: Number(e.stunTimer.toFixed(2)),
         isBoss: e.isBoss,
       })),

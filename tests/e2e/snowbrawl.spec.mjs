@@ -34,6 +34,8 @@ test.describe("SNOWBRAWL pure-browser E2E suite", () => {
     const state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
     expect(state.spritesLoaded).toBe(true);
     expect(state.loadedSpriteCount).toBe(17);
+    expect(state.loadedSheetCount).toBe(8);
+    expect(state.totalSheetFrames).toBe(29);
     expect(state.screen).toBe("title");
     expect(state.canvasWidth).toBe(640);
     expect(state.canvasHeight).toBe(480);
@@ -286,4 +288,258 @@ test.describe("SNOWBRAWL pure-browser E2E suite", () => {
     expect(state.boss.maxHp).toBe(28);
     await expect(page.locator("#hud-phase")).toHaveText("BOSS FIGHT!");
   });
+
+  test("sprite-sheet animation states transition cleanly for player and fort structures", async ({
+    page,
+  }) => {
+    await waitForReady(page);
+    await page.click("#btn-play");
+
+    // Idle initially
+    let state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("idle");
+
+    // Moving left triggers walk state & left facing
+    await page.keyboard.down("KeyA");
+    await page.waitForTimeout(140);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("walk");
+    expect(state.player.faceDir).toBe(-1);
+    await page.keyboard.up("KeyA");
+
+    // Place a catapult and enter combat
+    await page.evaluate(() => window.__SNOWBRAWL__.placeStructure(6, 4, "catapult"));
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.structures[0].animState).toBe("loaded");
+
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.__SNOWBRAWL__.getState().phase === "combat");
+
+    // Hold Space to charge -> "charge", release -> "throw"
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(180);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("charge");
+    await page.keyboard.up("Space");
+    await page.waitForTimeout(50);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("throw");
+
+    // Catapult cycles out of "loaded" once it fires at incoming Wave 1 kids
+    await page.waitForFunction(
+      () => {
+        const s = window.__SNOWBRAWL__.getState();
+        const cat = s.structures.find((st) => st.type === "catapult");
+        return cat && cat.animState !== "loaded";
+      },
+      null,
+      { timeout: 6000 }
+    );
+  });
 });
+
+test.describe("SNOWBRAWL iPad touch mode (landscape 1024x768)", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 1024, height: 768 },
+  });
+
+  async function dispatchTouchPointer(page, selector, type, x, y, pointerId = 10) {
+    await page.evaluate(
+      ({ selector, type, x, y, pointerId }) => {
+        const el = document.querySelector(selector);
+        if (!el) throw new Error(`Missing element ${selector}`);
+        const ev = new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          isPrimary: true,
+          pointerId,
+          pointerType: "touch",
+          button: type === "pointermove" ? -1 : 0,
+          buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1,
+          clientX: x,
+          clientY: y,
+        });
+        el.dispatchEvent(ev);
+      },
+      { selector, type, x, y, pointerId }
+    );
+  }
+
+  test("auto-enables touch HUD, fits iPad viewport cleanly, and toggles via TOUCH button", async ({
+    page,
+  }) => {
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    await waitForReady(page);
+
+    // Touch mode auto-detected on touch-capable viewport
+    await expect(page.locator("#btn-touch")).toHaveText("TOUCH: ON");
+    const initState = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(initState.touchMode).toBe(true);
+
+    // Touch controls stay hidden on Title Screen so they don't obstruct start buttons
+    await expect(page.locator("#touch-controls")).toBeHidden();
+
+    // Tap Play -> touch controls appear
+    await page.locator("#btn-play").tap();
+    await expect(page.locator("#touch-controls")).toBeVisible();
+    await expect(page.locator("#touch-joystick")).toBeVisible();
+    await expect(page.locator("#btn-touch-throw")).toBeVisible();
+    await expect(page.locator("#build-refund")).toBeVisible();
+
+    // Verify zero viewport overflow in iPad landscape
+    const overflow = await page.evaluate(() => ({
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+      scrollH: document.documentElement.scrollHeight,
+      innerH: window.innerHeight,
+    }));
+    expect(overflow.scrollW).toBeLessThanOrEqual(overflow.innerW);
+    expect(overflow.scrollH).toBeLessThanOrEqual(overflow.innerH);
+
+    // Manual toggle off & back on
+    await page.locator("#btn-touch").tap();
+    await expect(page.locator("#btn-touch")).toHaveText("TOUCH: OFF");
+    await expect(page.locator("#touch-controls")).toBeHidden();
+
+    await page.locator("#btn-touch").tap();
+    await expect(page.locator("#btn-touch")).toHaveText("TOUCH: ON");
+    await expect(page.locator("#touch-controls")).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test("supports tap-to-build, REFUND tool button, virtual joystick movement, and touch throwing", async ({
+    page,
+  }) => {
+    await waitForReady(page);
+    await page.locator("#btn-play").tap();
+
+    // Tap tile col=5, row=3 -> logical (280, 260) to place a Snow Wall (cost 15)
+    const canvasBox = await page.locator("#game-canvas").boundingBox();
+    const tileX = canvasBox.x + (280 / 640) * canvasBox.width;
+    const tileY = canvasBox.y + (260 / 480) * canvasBox.height;
+
+    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", tileX, tileY, 21);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerup", tileX, tileY, 21);
+
+    let state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.structures).toHaveLength(1);
+    expect(state.structures[0].type).toBe("wall");
+    expect(state.snowPoints).toBe(55);
+
+    // Toggle REFUND tool and tap the same tile to refund +15 Snow Points
+    await page.locator("#build-refund").tap();
+    await expect(page.locator("#build-refund")).toHaveClass(/selected/);
+    await expect(page.locator("#touch-throw-title")).toHaveText("REFUND");
+
+    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", tileX, tileY, 22);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerup", tileX, tileY, 22);
+
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.structures).toHaveLength(0);
+    expect(state.snowPoints).toBe(70);
+
+    // Drag virtual joystick to the right and verify Brian walks right
+    const stickBox = await page.locator("#touch-joystick").boundingBox();
+    const stickCx = stickBox.x + stickBox.width / 2;
+    const stickCy = stickBox.y + stickBox.height / 2;
+    const beforeMove = await page.evaluate(() => window.__SNOWBRAWL__.getState().player);
+
+    await dispatchTouchPointer(page, "#touch-joystick", "pointerdown", stickCx, stickCy, 30);
+    await dispatchTouchPointer(page, "#touch-joystick", "pointermove", stickCx + 44, stickCy, 30);
+    await page.waitForTimeout(260);
+    const duringMove = await page.evaluate(() => window.__SNOWBRAWL__.getState().player);
+    await dispatchTouchPointer(page, "#touch-joystick", "pointerup", stickCx + 44, stickCy, 30);
+
+    expect(duringMove.x).toBeGreaterThan(beforeMove.x + 15);
+    expect(duringMove.animState).toBe("walk");
+    expect(duringMove.faceDir).toBe(1);
+
+    // Start Wave 1 via tap on FIGHT NOW!
+    await page.locator("#btn-start-wave").tap();
+    await expect(page.locator("#hud-phase")).toHaveText("SNOWBRAWL!");
+    await expect(page.locator("#touch-throw-title")).toHaveText("THROW");
+
+    // Wait for first enemy to enter yard
+    await page.waitForFunction(
+      () => window.__SNOWBRAWL__.getState().enemies.some((e) => e.y >= 80),
+      null,
+      { timeout: 6000 }
+    );
+
+    // Hold & release right-thumb THROW button (auto-aim charge + fire)
+    const throwBox = await page.locator("#btn-touch-throw").boundingBox();
+    const throwCx = throwBox.x + throwBox.width / 2;
+    const throwCy = throwBox.y + throwBox.height / 2;
+
+    await dispatchTouchPointer(page, "#btn-touch-throw", "pointerdown", throwCx, throwCy, 40);
+    await page.waitForTimeout(220);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("charge");
+    await dispatchTouchPointer(page, "#btn-touch-throw", "pointerup", throwCx, throwCy, 40);
+    await page.waitForTimeout(60);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("throw");
+    expect(state.projectilesCount + state.kidsDefeated).toBeGreaterThanOrEqual(1);
+
+    // Direct touch-hold-release on canvas aims & throws a charged rock-snowball
+    await page.waitForTimeout(340);
+    const aimX = canvasBox.x + (320 / 640) * canvasBox.width;
+    const aimY = canvasBox.y + (120 / 480) * canvasBox.height;
+    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", aimX, aimY, 50);
+    await page.waitForTimeout(220);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("charge");
+    await dispatchTouchPointer(page, "#game-canvas", "pointerup", aimX, aimY, 50);
+    await page.waitForTimeout(50);
+    state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(state.player.animState).toBe("throw");
+  });
+});
+
+test.describe("SNOWBRAWL iPad portrait layout (768x1024)", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 768, height: 1024 },
+  });
+
+  test("fits iPad portrait cleanly without clipping or scroll overflow", async ({ page }) => {
+    await waitForReady(page);
+    await page.locator("#btn-play").tap();
+    await expect(page.locator("#touch-controls")).toBeVisible();
+
+    const metrics = await page.evaluate(() => {
+      const stage = document.querySelector(".stage-frame").getBoundingClientRect();
+      const toolbar = document.querySelector("#build-toolbar").getBoundingClientRect();
+      const stick = document.querySelector("#touch-joystick").getBoundingClientRect();
+      const throwBtn = document.querySelector("#btn-touch-throw").getBoundingClientRect();
+      return {
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        scrollH: document.documentElement.scrollHeight,
+        innerH: window.innerHeight,
+        stageWidth: stage.width,
+        toolbarBottom: toolbar.bottom,
+        stickInsideStage: stick.left >= stage.left && stick.bottom <= stage.bottom + 2,
+        throwInsideStage: throwBtn.right <= stage.right + 2 && throwBtn.bottom <= stage.bottom + 2,
+      };
+    });
+
+    expect(metrics.scrollW).toBeLessThanOrEqual(metrics.innerW);
+    expect(metrics.scrollH).toBeLessThanOrEqual(metrics.innerH);
+    expect(metrics.stageWidth).toBeGreaterThan(500);
+    expect(metrics.toolbarBottom).toBeLessThanOrEqual(metrics.innerH + 1);
+    expect(metrics.stickInsideStage).toBe(true);
+    expect(metrics.throwInsideStage).toBe(true);
+  });
+});
+
