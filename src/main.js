@@ -326,3 +326,12 @@ async function boot() {
 boot().catch((err) => {
   console.error("SNOWBRAWL boot error:", err);
 });
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Non-fatal if SW is blocked in private/local contexts
+    });
+  });
+}
+
