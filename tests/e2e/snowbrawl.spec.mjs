@@ -64,6 +64,28 @@ test.describe("SNOWBRAWL pure-browser E2E suite", () => {
     await expect(page.locator("#title-overlay")).toBeVisible();
     await expect(page.locator("h1")).toHaveText("SNOWBRAWL");
 
+    // Verify favicon, Apple Touch Icon, Android/PWA icons, and Web App Manifest
+    const iconStatuses = await page.evaluate(async () => {
+      const manifestRes = await fetch("./site.webmanifest");
+      const manifest = manifestRes.ok ? await manifestRes.json() : null;
+      const urls = [
+        "./favicon.ico",
+        "./assets/icons/favicon-16x16.png",
+        "./assets/icons/favicon-32x32.png",
+        "./assets/icons/apple-touch-icon.png",
+        ...(manifest?.icons?.map((i) => i.src) || []),
+      ];
+      const checks = await Promise.all(
+        urls.map(async (u) => ({ url: u, status: (await fetch(u)).status }))
+      );
+      return { manifestOk: manifestRes.ok, iconCount: manifest?.icons?.length || 0, checks };
+    });
+    expect(iconStatuses.manifestOk).toBe(true);
+    expect(iconStatuses.iconCount).toBe(3);
+    for (const c of iconStatuses.checks) {
+      expect(c.status, `Expected HTTP 200 for ${c.url}`).toBe(200);
+    }
+
     expect(failedResponses).toEqual([]);
     expect(errors).toEqual([]);
   });
