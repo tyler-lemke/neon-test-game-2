@@ -9,6 +9,11 @@
 </p>
 
 <p align="center">
+  <a href="https://snowbrawl.vercel.app"><strong>▶ Play Live at snowbrawl.vercel.app</strong></a>
+  &nbsp;•&nbsp; Installable PWA on iPhone, iPad &amp; Android
+</p>
+
+<p align="center">
   <img src="assets/gameplay.gif" alt="SNOWBRAWL Gameplay Demo GIF" width="640" />
 </p>
 
