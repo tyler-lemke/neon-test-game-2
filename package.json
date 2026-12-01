@@ -1,0 +1,15 @@
+{
+  "name": "snowbrawl-pixel-game",
+  "version": "1.0.0",
+  "description": "Pure browser-based 2D pixel-art fort-defense snowball brawler inspired by Snowbrawl (1999)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "test:e2e": "playwright test",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0"
+  }
+}

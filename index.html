@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SNOWBRAWL — 16-Bit Pixel Fort Defense</title>
+  <link rel="icon" type="image/png" href="./assets/sprites/player_brian.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="arcade-shell">
+    <!-- Top Retro Pixel HUD -->
+    <header class="top-hud" aria-label="Game status">
+      <div class="hud-group">
+        <div id="hud-hearts" class="hearts-row" aria-label="Health"></div>
+        <div class="stat-pill">
+          <span class="stat-label">WAVE</span>
+          <span id="hud-wave" class="stat-value">1</span>
+        </div>
+        <div id="hud-phase" class="phase-badge prep">PREP PHASE</div>
+        <div class="stat-pill timer-pill">
+          <span id="hud-timer" class="stat-value">10s</span>
+        </div>
+      </div>
+
+      <div class="hud-group">
+        <div class="stat-pill snow-pill">
+          <span class="stat-label">SNOW</span>
+          <span id="hud-snow" class="stat-value">70</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">SCORE</span>
+          <span id="hud-score" class="stat-value">0</span>
+        </div>
+        <div class="stat-pill best-pill">
+          <span class="stat-label">BEST</span>
+          <span id="hud-best" class="stat-value">0</span>
+        </div>
+        <button id="btn-mute" class="pixel-btn small" type="button">SFX: ON</button>
+        <button id="btn-pause" class="pixel-btn small" type="button">PAUSE</button>
+      </div>
+    </header>
+
+    <!-- Main 640x480 Pixel Art Stage -->
+    <section class="stage-frame">
+      <canvas id="game-canvas" width="640" height="480" aria-label="Snowbrawl playfield"></canvas>
+
+      <!-- Title Screen Overlay -->
+      <div id="title-overlay" class="overlay title-overlay" role="dialog" aria-label="Snowbrawl Title Screen">
+        <div class="title-card">
+          <div class="title-art-wrap">
+            <img src="./assets/sprites/title_art.png" alt="Snowbrawl snowy backyard fort battle illustration" class="title-art" />
+            <div class="title-logo-bar">
+              <h1>SNOWBRAWL</h1>
+              <p class="subtitle">NEIGHBORHOOD FORT DEFENSE • INSPIRED BY THE 1999 CLASSIC</p>
+            </div>
+          </div>
+
+          <div class="mode-row" role="group" aria-label="Game difficulty mode">
+            <button id="mode-arcade" class="mode-btn active" type="button">
+              <span class="mode-name">ARCADE MODE</span>
+              <span class="mode-desc">3 Hearts • Standard Scoring</span>
+            </button>
+            <button id="mode-classic" class="mode-btn" type="button">
+              <span class="mode-name">1999 CLASSIC</span>
+              <span class="mode-desc">1-Hit KO! • 1.5× Score Bonus</span>
+            </button>
+          </div>
+
+          <div class="title-actions">
+            <button id="btn-play" class="pixel-btn primary large" type="button">START SNOWBRAWL</button>
+            <div class="title-best-box">
+              HIGH SCORE: <strong id="title-best">0</strong>
+            </div>
+          </div>
+
+          <div class="controls-legend">
+            <span><strong>WASD / ARROWS</strong> Move</span>
+            <span><strong>1–4 / CLICK</strong> Build Fort</span>
+            <span><strong>CLICK / SPACE</strong> Throw (Hold = Mega Rock!)</span>
+            <span><strong>ENTER</strong> Launch Wave</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pause Overlay -->
+      <div id="pause-overlay" class="overlay hidden" role="dialog" aria-label="Game Paused">
+        <div class="modal-card">
+          <h2>PAUSED</h2>
+          <p class="modal-sub">Catch your breath behind the snow fort!</p>
+          <div class="modal-actions">
+            <button id="btn-resume" class="pixel-btn primary" type="button">RESUME [P]</button>
+            <button id="btn-pause-title" class="pixel-btn" type="button">TITLE SCREEN</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Game Over Overlay -->
+      <div id="gameover-overlay" class="overlay hidden" role="dialog" aria-label="Game Over">
+        <div class="modal-card danger">
+          <h2>SNOWED OUT!</h2>
+          <p class="modal-sub">The neighborhood mob overran Brian's fort!</p>
+          <div class="stats-grid">
+            <div><span>WAVE</span><strong id="go-wave">1</strong></div>
+            <div><span>KIDS KO'D</span><strong id="go-kos">0</strong></div>
+            <div><span>SCORE</span><strong id="go-score">0</strong></div>
+            <div><span>BEST</span><strong id="go-best">0</strong></div>
+          </div>
+          <div class="modal-actions">
+            <button id="btn-retry" class="pixel-btn primary" type="button">PLAY AGAIN</button>
+            <button id="btn-gameover-title" class="pixel-btn" type="button">TITLE SCREEN</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Victory Overlay (After Wave 5 Boss!) -->
+      <div id="victory-overlay" class="overlay hidden" role="dialog" aria-label="Victory">
+        <div class="modal-card victory">
+          <h2>KING OF THE BLOCK!</h2>
+          <p class="modal-sub">You smashed The Snowplow and defended your backyard fort!</p>
+          <div class="stats-grid">
+            <div><span>WAVES</span><strong>5 / 5</strong></div>
+            <div><span>KIDS KO'D</span><strong id="vic-kos">0</strong></div>
+            <div><span>SCORE</span><strong id="vic-score">0</strong></div>
+            <div><span>BEST</span><strong id="vic-best">0</strong></div>
+          </div>
+          <div class="modal-actions">
+            <button id="btn-endless" class="pixel-btn primary" type="button">ENDLESS BLIZZARD</button>
+            <button id="btn-victory-title" class="pixel-btn" type="button">TITLE SCREEN</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Fort Builder Toolbar -->
+    <footer class="bottom-bar" id="build-toolbar" aria-label="Snow fort builder">
+      <div class="build-cards">
+        <button id="build-wall" class="build-card selected" type="button" title="Snow Wall: Blocks enemy snowballs & slows kids">
+          <span class="hotkey">1</span>
+          <img src="./assets/sprites/struct_wall.png" alt="Snow Wall" />
+          <span class="build-meta">
+            <span class="build-name">WALL</span>
+            <span class="build-cost">15❄</span>
+          </span>
+        </button>
+
+        <button id="build-snowman" class="build-card" type="button" title="Snowman Decoy: Attracts enemy snowballs away from Brian">
+          <span class="hotkey">2</span>
+          <img src="./assets/sprites/struct_snowman.png" alt="Snowman Decoy" />
+          <span class="build-meta">
+            <span class="build-name">DECOY</span>
+            <span class="build-cost">25❄</span>
+          </span>
+        </button>
+
+        <button id="build-trap" class="build-card" type="button" title="Spring Log Trap: Whacks & stuns rushing kids">
+          <span class="hotkey">3</span>
+          <img src="./assets/sprites/struct_trap.png" alt="Spring Log Trap" />
+          <span class="build-meta">
+            <span class="build-name">TRAP</span>
+            <span class="build-cost">30❄</span>
+          </span>
+        </button>
+
+        <button id="build-catapult" class="build-card" type="button" title="Snow Catapult: Auto-launches splash snow boulders">
+          <span class="hotkey">4</span>
+          <img src="./assets/sprites/struct_catapult.png" alt="Snow Catapult" />
+          <span class="build-meta">
+            <span class="build-name">CATAPULT</span>
+            <span class="build-cost">45❄</span>
+          </span>
+        </button>
+      </div>
+
+      <div class="action-col">
+        <button id="btn-start-wave" class="pixel-btn fight-btn" type="button">FIGHT NOW! [ENTER]</button>
+        <div id="combat-tip" class="combat-tip">CLICK / SPACE to place fort • ENTER to fight!</div>
+      </div>
+    </footer>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
