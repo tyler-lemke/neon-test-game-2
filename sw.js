@@ -1,4 +1,4 @@
-const CACHE_NAME = "snowbrawl-pwa-v1";
+const CACHE_NAME = "snowbrawl-pwa-v2";
 
 const PRECACHE_URLS = [
   "/",
@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   "/assets/icons/icon-512x512.png",
   "/assets/icons/icon-512x512-maskable.png",
   "/src/main.js",
+  "/src/viewport.js",
   "/src/constants.js",
   "/src/sprites.js",
   "/src/animator.js",

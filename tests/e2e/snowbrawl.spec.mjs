@@ -7,13 +7,14 @@ async function waitForReady(page) {
   });
 }
 
+async function worldToClient(page, lx, ly) {
+  return page.evaluate(({ lx, ly }) => window.__SNOWBRAWL__.worldToClient(lx, ly), { lx, ly });
+}
+
 async function clickCanvasLogical(page, lx, ly, options = {}) {
-  const box = await page.locator("#game-canvas").boundingBox();
-  if (!box) throw new Error("Canvas bounding box unavailable");
-  const cx = box.x + (lx / 640) * box.width;
-  const cy = box.y + (ly / 480) * box.height;
-  await page.mouse.move(cx, cy);
-  await page.mouse.click(cx, cy, options);
+  const pt = await worldToClient(page, lx, ly);
+  await page.mouse.move(pt.x, pt.y);
+  await page.mouse.click(pt.x, pt.y, options);
 }
 
 test.describe("SNOWBRAWL pure-browser E2E suite", () => {
@@ -212,7 +213,6 @@ test.describe("SNOWBRAWL pure-browser E2E suite", () => {
     );
 
     // Repeatedly aim at the first enemy and throw charged Mega Rock-Snowballs until at least 1 KO!
-    const box = await page.locator("#game-canvas").boundingBox();
     for (let attempt = 0; attempt < 6; attempt++) {
       const state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
       if (state.kidsDefeated >= 1) break;
@@ -221,9 +221,8 @@ test.describe("SNOWBRAWL pure-browser E2E suite", () => {
         await page.waitForTimeout(250);
         continue;
       }
-      const cx = box.x + (target.x / 640) * box.width;
-      const cy = box.y + (target.y / 480) * box.height;
-      await page.mouse.move(cx, cy);
+      const pt = await worldToClient(page, target.x, target.y);
+      await page.mouse.move(pt.x, pt.y);
       await page.mouse.down({ button: "left" });
       await page.waitForTimeout(460); // Full Mega Rock-Snowball charge (2 dmg = 1-shot KO on Rival Kid!)
       await page.mouse.up({ button: "left" });
@@ -462,12 +461,9 @@ test.describe("SNOWBRAWL iPad touch mode (landscape 1024x768)", () => {
     await page.locator("#btn-play").tap();
 
     // Tap tile col=5, row=3 -> logical (280, 260) to place a Snow Wall (cost 15)
-    const canvasBox = await page.locator("#game-canvas").boundingBox();
-    const tileX = canvasBox.x + (280 / 640) * canvasBox.width;
-    const tileY = canvasBox.y + (260 / 480) * canvasBox.height;
-
-    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", tileX, tileY, 21);
-    await dispatchTouchPointer(page, "#game-canvas", "pointerup", tileX, tileY, 21);
+    const tilePt = await worldToClient(page, 280, 260);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", tilePt.x, tilePt.y, 21);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerup", tilePt.x, tilePt.y, 21);
 
     let state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
     expect(state.structures).toHaveLength(1);
@@ -479,8 +475,8 @@ test.describe("SNOWBRAWL iPad touch mode (landscape 1024x768)", () => {
     await expect(page.locator("#build-refund")).toHaveClass(/selected/);
     await expect(page.locator("#touch-throw-title")).toHaveText("REFUND");
 
-    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", tileX, tileY, 22);
-    await dispatchTouchPointer(page, "#game-canvas", "pointerup", tileX, tileY, 22);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", tilePt.x, tilePt.y, 22);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerup", tilePt.x, tilePt.y, 22);
 
     state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
     expect(state.structures).toHaveLength(0);
@@ -507,6 +503,9 @@ test.describe("SNOWBRAWL iPad touch mode (landscape 1024x768)", () => {
     await expect(page.locator("#hud-phase")).toHaveText("SNOWBRAWL!");
     await expect(page.locator("#touch-throw-title")).toHaveText("THROW");
 
+    // Build toolbar collapses smoothly during combat in Touch Mode
+    await expect(page.locator("#build-toolbar")).toBeHidden();
+
     // Wait for first enemy to enter yard
     await page.waitForFunction(
       () => window.__SNOWBRAWL__.getState().enemies.some((e) => e.y >= 80),
@@ -531,54 +530,317 @@ test.describe("SNOWBRAWL iPad touch mode (landscape 1024x768)", () => {
 
     // Direct touch-hold-release on canvas aims & throws a charged rock-snowball
     await page.waitForTimeout(340);
-    const aimX = canvasBox.x + (320 / 640) * canvasBox.width;
-    const aimY = canvasBox.y + (120 / 480) * canvasBox.height;
-    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", aimX, aimY, 50);
+    const aimPt = await worldToClient(page, 320, 120);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerdown", aimPt.x, aimPt.y, 50);
     await page.waitForTimeout(220);
     state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
     expect(state.player.animState).toBe("charge");
-    await dispatchTouchPointer(page, "#game-canvas", "pointerup", aimX, aimY, 50);
+    await dispatchTouchPointer(page, "#game-canvas", "pointerup", aimPt.x, aimPt.y, 50);
     await page.waitForTimeout(50);
     state = await page.evaluate(() => window.__SNOWBRAWL__.getState());
     expect(state.player.animState).toBe("throw");
   });
 });
 
-test.describe("SNOWBRAWL iPad portrait layout (768x1024)", () => {
-  test.use({
-    hasTouch: true,
-    isMobile: true,
-    viewport: { width: 768, height: 1024 },
-  });
+test.describe("SNOWBRAWL mobile & tablet integrated layout ergonomics", () => {
+  const formFactors = [
+    { name: "iPhone 14 Portrait (390x844)", width: 390, height: 844, expectMode: "portrait-phone" },
+    { name: "iPhone SE Portrait (375x667)", width: 375, height: 667, expectMode: "portrait-phone" },
+    { name: "iPhone Landscape (844x390)", width: 844, height: 390, expectMode: "landscape-phone" },
+    { name: "iPad Portrait (768x1024)", width: 768, height: 1024, expectMode: "portrait-tablet" },
+    { name: "iPad Landscape (1024x768)", width: 1024, height: 768, expectMode: "landscape" },
+  ];
 
-  test("fits iPad portrait cleanly without clipping or scroll overflow", async ({ page }) => {
+  for (const ff of formFactors) {
+    test(`clean full-bleed geometry, 1:1 aspect ratio, and zero arena overlap on ${ff.name}`, async ({
+      browser,
+    }) => {
+      const ctx = await browser.newContext({
+        hasTouch: true,
+        isMobile: true,
+        viewport: { width: ff.width, height: ff.height },
+      });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("console", (m) => {
+        if (m.type() === "error") errors.push(m.text());
+      });
+
+      await waitForReady(page);
+
+      // 1. Title screen hides gameplay HUD & shows hero art + Start button cleanly without clipping
+      const titleCheck = await page.evaluate(() => {
+        const art = document.querySelector(".title-art").getBoundingClientRect();
+        const play = document.querySelector("#btn-play").getBoundingClientRect();
+        const hudStyle = getComputedStyle(document.querySelector("#top-hud"));
+        return {
+          artH: art.height,
+          playBottom: play.bottom,
+          innerH: window.innerHeight,
+          hudHidden: hudStyle.visibility === "hidden" || hudStyle.opacity === "0",
+        };
+      });
+      expect(titleCheck.artH).toBeGreaterThanOrEqual(90);
+      expect(titleCheck.playBottom).toBeLessThanOrEqual(titleCheck.innerH + 1);
+      expect(titleCheck.hudHidden).toBe(true);
+
+      // 2. Start game -> Prep Phase checks
+      await page.locator("#btn-play").tap();
+      await expect(page.locator("#touch-controls")).toBeVisible();
+      await expect(page.locator("#build-toolbar")).toBeVisible();
+
+      const prepMetrics = await page.evaluate(() => {
+        const layout = window.__SNOWBRAWL__.getLayout();
+        const arena = layout.arenaRect;
+        const yard = layout.yardRect;
+        const hud = document.querySelector("#top-hud").getBoundingClientRect();
+        const toolbar = document.querySelector("#build-toolbar").getBoundingClientRect();
+        const stickZone = document.querySelector("#touch-joystick-zone").getBoundingClientRect();
+        const stick = document.querySelector("#touch-joystick").getBoundingClientRect();
+        const throwEl = document.querySelector("#btn-touch-throw");
+        const throwVisible = getComputedStyle(throwEl).display !== "none";
+        const throwRect = throwEl.getBoundingClientRect();
+
+        const overlaps = (a, b) =>
+          a.width > 0 &&
+          a.height > 0 &&
+          a.left < b.right - 2 &&
+          a.right > b.left + 2 &&
+          a.top < b.bottom - 2 &&
+          a.bottom > b.top + 2;
+
+        return {
+          mode: layout.layoutMode,
+          aspectRatio: yard.width / yard.height,
+          hudHeight: hud.height,
+          arenaTop: arena.top,
+          arenaLeft: arena.left,
+          stickWidth: stick.width,
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          scrollH: document.documentElement.scrollHeight,
+          innerH: window.innerHeight,
+          stickOverlapsArena: overlaps(stick, arena),
+          stickZoneOverlapsArena: overlaps(stickZone, arena),
+          toolbarOverlapsArena: overlaps(toolbar, arena),
+          throwOverlapsArena: throwVisible ? overlaps(throwRect, arena) : false,
+          toolbarInsideVp:
+            toolbar.left >= -1 &&
+            toolbar.right <= window.innerWidth + 1 &&
+            toolbar.bottom <= window.innerHeight + 1,
+        };
+      });
+
+      expect(prepMetrics.mode).toBe(ff.expectMode);
+      expect(Math.abs(prepMetrics.aspectRatio - 4 / 3)).toBeLessThan(0.02);
+      expect(prepMetrics.hudHeight).toBeLessThanOrEqual(46);
+      expect(prepMetrics.scrollW).toBeLessThanOrEqual(prepMetrics.innerW);
+      expect(prepMetrics.scrollH).toBeLessThanOrEqual(prepMetrics.innerH);
+      expect(prepMetrics.stickOverlapsArena).toBe(false);
+      expect(prepMetrics.stickZoneOverlapsArena).toBe(false);
+      expect(prepMetrics.toolbarOverlapsArena).toBe(false);
+      expect(prepMetrics.throwOverlapsArena).toBe(false);
+      expect(prepMetrics.toolbarInsideVp).toBe(true);
+
+      // 3. Enter Combat -> build dock collapses cleanly, joystick + THROW stay clear of arena
+      await page.locator("#btn-start-wave").tap();
+      await expect(page.locator("#build-toolbar")).toBeHidden();
+      await expect(page.locator("#btn-touch-throw")).toBeVisible();
+
+      const combatMetrics = await page.evaluate(() => {
+        const layout = window.__SNOWBRAWL__.getLayout();
+        const arena = layout.arenaRect;
+        const stickZone = document.querySelector("#touch-joystick-zone").getBoundingClientRect();
+        const stick = document.querySelector("#touch-joystick").getBoundingClientRect();
+        const throwRect = document.querySelector("#btn-touch-throw").getBoundingClientRect();
+        const overlaps = (a, b) =>
+          a.width > 0 &&
+          a.height > 0 &&
+          a.left < b.right - 2 &&
+          a.right > b.left + 2 &&
+          a.top < b.bottom - 2 &&
+          a.bottom > b.top + 2;
+        return {
+          arenaTop: arena.top,
+          arenaLeft: arena.left,
+          stickOverlapsArena: overlaps(stick, arena),
+          stickZoneOverlapsArena: overlaps(stickZone, arena),
+          throwOverlapsArena: overlaps(throwRect, arena),
+          stickWidth: stick.width,
+          throwWidth: throwRect.width,
+          stickInsideVp:
+            stick.left >= -1 && stick.bottom <= window.innerHeight + 2 && stick.top >= 0,
+          throwInsideVp:
+            throwRect.right <= window.innerWidth + 2 &&
+            throwRect.bottom <= window.innerHeight + 2 &&
+            throwRect.top >= 0,
+        };
+      });
+
+      expect(combatMetrics.stickOverlapsArena).toBe(false);
+      expect(combatMetrics.stickZoneOverlapsArena).toBe(false);
+      expect(combatMetrics.throwOverlapsArena).toBe(false);
+      expect(combatMetrics.stickWidth).toBeGreaterThanOrEqual(72);
+      expect(combatMetrics.throwWidth).toBeGreaterThanOrEqual(72);
+      expect(combatMetrics.stickInsideVp).toBe(true);
+      expect(combatMetrics.throwInsideVp).toBe(true);
+
+      // Portrait modes must keep 0px camera jump & consistent joystick size across Prep -> Combat
+      if (ff.expectMode === "portrait-phone" || ff.expectMode === "portrait-tablet") {
+        expect(Math.abs(combatMetrics.arenaTop - prepMetrics.arenaTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(combatMetrics.stickWidth - prepMetrics.stickWidth)).toBeLessThanOrEqual(1);
+      }
+
+      // 4. Simultaneous move + charge on touch device works without conflict
+      const stickBox = await page.locator("#touch-joystick").boundingBox();
+      const throwBox = await page.locator("#btn-touch-throw").boundingBox();
+      const before = await page.evaluate(() => window.__SNOWBRAWL__.getState().player);
+
+      await page.evaluate(
+        ({ sx, sy, tx, ty }) => {
+          const stickEl = document.querySelector("#touch-joystick");
+          const throwEl = document.querySelector("#btn-touch-throw");
+          stickEl.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              pointerId: 71,
+              pointerType: "touch",
+              button: 0,
+              buttons: 1,
+              clientX: sx,
+              clientY: sy,
+            })
+          );
+          stickEl.dispatchEvent(
+            new PointerEvent("pointermove", {
+              bubbles: true,
+              pointerId: 71,
+              pointerType: "touch",
+              button: -1,
+              buttons: 1,
+              clientX: sx + 38,
+              clientY: sy,
+            })
+          );
+          throwEl.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              pointerId: 72,
+              pointerType: "touch",
+              button: 0,
+              buttons: 1,
+              clientX: tx,
+              clientY: ty,
+            })
+          );
+        },
+        {
+          sx: stickBox.x + stickBox.width / 2,
+          sy: stickBox.y + stickBox.height / 2,
+          tx: throwBox.x + throwBox.width / 2,
+          ty: throwBox.y + throwBox.height / 2,
+        }
+      );
+
+      await page.waitForTimeout(220);
+      const mid = await page.evaluate(() => window.__SNOWBRAWL__.getState().player);
+      expect(mid.x).toBeGreaterThan(before.x + 8);
+      expect(mid.animState).toBe("charge");
+
+      await page.evaluate(() => {
+        document.querySelector("#touch-joystick").dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, pointerId: 71, pointerType: "touch" })
+        );
+        document.querySelector("#btn-touch-throw").dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, pointerId: 72, pointerType: "touch" })
+        );
+      });
+
+      expect(errors).toEqual([]);
+      await ctx.close();
+    });
+  }
+
+  test("narrow landscape (667x375) boss bar clears HUD pills and notched safe-area insets keep joystick zone clear of arena", async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 667, height: 375 },
+    });
+    const page = await ctx.newPage();
     await waitForReady(page);
     await page.locator("#btn-play").tap();
-    await expect(page.locator("#touch-controls")).toBeVisible();
 
-    const metrics = await page.evaluate(() => {
-      const stage = document.querySelector(".stage-frame").getBoundingClientRect();
-      const toolbar = document.querySelector("#build-toolbar").getBoundingClientRect();
-      const stick = document.querySelector("#touch-joystick").getBoundingClientRect();
-      const throwBtn = document.querySelector("#btn-touch-throw").getBoundingClientRect();
+    // Launch Wave 5 boss
+    await page.evaluate(() => {
+      window.__SNOWBRAWL__.skipToWave(5);
+      window.__SNOWBRAWL__.startWaveNow();
+    });
+    await page.waitForFunction(() => window.__SNOWBRAWL__.getState().boss !== null, null, {
+      timeout: 6000,
+    });
+    await expect(page.locator("#boss-hud-bar")).toBeVisible();
+
+    const bossMetrics = await page.evaluate(() => {
+      const boss = document.querySelector("#boss-hud-bar").getBoundingClientRect();
+      const left = document.querySelector(".hud-left").getBoundingClientRect();
+      const right = document.querySelector(".hud-right").getBoundingClientRect();
+      const overlaps = (a, b) =>
+        a.width > 0 &&
+        a.height > 0 &&
+        a.left < b.right - 1 &&
+        a.right > b.left + 1 &&
+        a.top < b.bottom - 1 &&
+        a.bottom > b.top + 1;
       return {
-        scrollW: document.documentElement.scrollWidth,
-        innerW: window.innerWidth,
-        scrollH: document.documentElement.scrollHeight,
-        innerH: window.innerHeight,
-        stageWidth: stage.width,
-        toolbarBottom: toolbar.bottom,
-        stickInsideStage: stick.left >= stage.left && stick.bottom <= stage.bottom + 2,
-        throwInsideStage: throwBtn.right <= stage.right + 2 && throwBtn.bottom <= stage.bottom + 2,
+        bossW: boss.width,
+        overlapsLeft: overlaps(boss, left),
+        overlapsRight: overlaps(boss, right),
+        insideVp: boss.left >= 0 && boss.right <= window.innerWidth,
       };
     });
 
-    expect(metrics.scrollW).toBeLessThanOrEqual(metrics.innerW);
-    expect(metrics.scrollH).toBeLessThanOrEqual(metrics.innerH);
-    expect(metrics.stageWidth).toBeGreaterThan(500);
-    expect(metrics.toolbarBottom).toBeLessThanOrEqual(metrics.innerH + 1);
-    expect(metrics.stickInsideStage).toBe(true);
-    expect(metrics.throwInsideStage).toBe(true);
+    expect(bossMetrics.bossW).toBeGreaterThan(100);
+    expect(bossMetrics.overlapsLeft).toBe(false);
+    expect(bossMetrics.overlapsRight).toBe(false);
+    expect(bossMetrics.insideVp).toBe(true);
+
+    // Simulate iPhone notch safe-area insets (44px left/right) and verify joystick zone stays clear of arena
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty("--sal", "44px");
+      document.documentElement.style.setProperty("--sar", "44px");
+      window.dispatchEvent(new Event("resize"));
+    });
+    await page.waitForTimeout(100);
+
+    const notchMetrics = await page.evaluate(() => {
+      const layout = window.__SNOWBRAWL__.getLayout();
+      const arena = layout.arenaRect;
+      const stickZone = document.querySelector("#touch-joystick-zone").getBoundingClientRect();
+      const overlaps = (a, b) =>
+        a.width > 0 &&
+        a.height > 0 &&
+        a.left < b.right - 2 &&
+        a.right > b.left + 2 &&
+        a.top < b.bottom - 2 &&
+        a.bottom > b.top + 2;
+      return {
+        stickZoneOverlapsArena: overlaps(stickZone, arena),
+        stickZoneWidth: stickZone.width,
+        arenaInsideVp: arena.left >= 0 && arena.right <= window.innerWidth,
+      };
+    });
+
+    expect(notchMetrics.stickZoneOverlapsArena).toBe(false);
+    expect(notchMetrics.stickZoneWidth).toBeGreaterThanOrEqual(72);
+    expect(notchMetrics.arenaInsideVp).toBe(true);
+
+    await ctx.close();
   });
 });
+
 

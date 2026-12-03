@@ -11,8 +11,9 @@ export function detectTouchCapability() {
 }
 
 export class InputManager {
-  constructor(canvas) {
+  constructor(canvas, viewport = null) {
     this.canvas = canvas;
+    this.viewport = viewport;
     this.keys = new Set();
     this.mouse = {
       x: CANVAS_W / 2,
@@ -34,6 +35,10 @@ export class InputManager {
       pointerId: null,
       el: null,
       knobEl: null,
+      zoneEl: null,
+      originX: 0,
+      originY: 0,
+      floating: false,
     };
     this.throwBtn = {
       down: false,
@@ -57,6 +62,9 @@ export class InputManager {
   }
 
   _canvasCoords(clientX, clientY) {
+    if (this.viewport) {
+      return this.viewport.clientToWorld(clientX, clientY);
+    }
     const rect = this.canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return { x: CANVAS_W / 2, y: CANVAS_H / 2 };
     const x = ((clientX - rect.left) / rect.width) * CANVAS_W;
@@ -217,17 +225,19 @@ export class InputManager {
     );
   }
 
-  bindTouchControls({ joystickEl, knobEl, throwBtnEl }) {
+  bindTouchControls({ joystickEl, knobEl, joystickZoneEl = null, throwBtnEl }) {
     this.stick.el = joystickEl;
     this.stick.knobEl = knobEl;
+    this.stick.zoneEl = joystickZoneEl;
     this.throwBtn.el = throwBtnEl;
 
-    if (joystickEl) {
+    const stickTarget = joystickZoneEl || joystickEl;
+    if (stickTarget && joystickEl) {
       const updateStickFromEvent = (e) => {
         const rect = joystickEl.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const maxR = Math.min(rect.width, rect.height) * 0.34;
+        const cx = this.stick.floating ? this.stick.originX : rect.left + rect.width / 2;
+        const cy = this.stick.floating ? this.stick.originY : rect.top + rect.height / 2;
+        const maxR = Math.max(30, Math.min(rect.width, rect.height) * 0.36);
         const rawX = e.clientX - cx;
         const rawY = e.clientY - cy;
         const dist = Math.hypot(rawX, rawY);
@@ -242,7 +252,7 @@ export class InputManager {
         }
 
         const norm = maxR > 0 ? clampedDist / maxR : 0;
-        if (norm < 0.12) {
+        if (norm < 0.1) {
           this.stick.dx = 0;
           this.stick.dy = 0;
         } else {
@@ -251,7 +261,8 @@ export class InputManager {
         }
       };
 
-      joystickEl.addEventListener("pointerdown", (e) => {
+      const startStick = (e, floatToFinger) => {
+        if (this.stick.active) return;
         e.preventDefault();
         e.stopPropagation();
         this._unlockAudio();
@@ -259,35 +270,84 @@ export class InputManager {
         this.stick.pointerId = e.pointerId;
         this.stick.active = true;
         joystickEl.classList.add("active");
+
+        if (floatToFinger && joystickZoneEl) {
+          const zRect = joystickZoneEl.getBoundingClientRect();
+          const sRect = joystickEl.getBoundingClientRect();
+          const halfW = sRect.width / 2;
+          const halfH = sRect.height / 2;
+          let minCx = zRect.left + halfW;
+          let maxCx = zRect.right - halfW;
+          let minCy = zRect.top + halfH;
+          let maxCy = zRect.bottom - halfH;
+
+          const vpState = this.viewport?.state;
+          if (vpState?.arenaRect) {
+            if (vpState.layoutMode === "landscape-phone" || vpState.layoutMode === "landscape") {
+              maxCx = Math.min(maxCx, vpState.arenaRect.left - halfW - 4);
+            } else {
+              minCy = Math.max(minCy, vpState.arenaRect.bottom + halfH + 4);
+            }
+          }
+
+          if (maxCx < minCx) minCx = maxCx = (zRect.left + zRect.right) / 2;
+          if (maxCy < minCy) minCy = maxCy = (zRect.top + zRect.bottom) / 2;
+
+          const clampedX = Math.max(minCx, Math.min(maxCx, e.clientX));
+          const clampedY = Math.max(minCy, Math.min(maxCy, e.clientY));
+          this.stick.floating = true;
+          this.stick.originX = clampedX;
+          this.stick.originY = clampedY;
+          const homeCx = sRect.left + halfW;
+          const homeCy = sRect.top + halfH;
+          joystickEl.style.transform = `translate(${(clampedX - homeCx).toFixed(1)}px, ${(clampedY - homeCy).toFixed(1)}px)`;
+        } else {
+          this.stick.floating = false;
+        }
+
         try {
-          joystickEl.setPointerCapture(e.pointerId);
+          e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
-          // ignore
+          // ignore synthetic pointer events
         }
         updateStickFromEvent(e);
-      });
+      };
 
-      joystickEl.addEventListener("pointermove", (e) => {
+      const moveStick = (e) => {
         if (!this.stick.active || e.pointerId !== this.stick.pointerId) return;
         e.preventDefault();
         e.stopPropagation();
         updateStickFromEvent(e);
-      });
+      };
 
       const endStick = (e) => {
         if (!this.stick.active || e.pointerId !== this.stick.pointerId) return;
         e.preventDefault();
         e.stopPropagation();
         try {
-          joystickEl.releasePointerCapture(e.pointerId);
+          e.currentTarget.releasePointerCapture(e.pointerId);
         } catch {
           // ignore
         }
         this._resetStick();
       };
 
+      // Direct pointer events on #touch-joystick (used by direct thumb touch & E2E tests)
+      joystickEl.addEventListener("pointerdown", (e) => startStick(e, false));
+      joystickEl.addEventListener("pointermove", moveStick);
       joystickEl.addEventListener("pointerup", endStick);
       joystickEl.addEventListener("pointercancel", endStick);
+
+      // Broader floating capture zone around the stick for effortless left-thumb reach
+      if (joystickZoneEl && joystickZoneEl !== joystickEl) {
+        joystickZoneEl.addEventListener("pointerdown", (e) => {
+          if (e.target === joystickEl || joystickEl.contains(e.target)) return;
+          startStick(e, true);
+        });
+        joystickZoneEl.addEventListener("pointermove", moveStick);
+        joystickZoneEl.addEventListener("pointerup", endStick);
+        joystickZoneEl.addEventListener("pointercancel", endStick);
+      }
     }
 
     if (throwBtnEl) {
@@ -330,7 +390,11 @@ export class InputManager {
     this.stick.pointerId = null;
     this.stick.dx = 0;
     this.stick.dy = 0;
-    if (this.stick.el) this.stick.el.classList.remove("active");
+    this.stick.floating = false;
+    if (this.stick.el) {
+      this.stick.el.classList.remove("active");
+      this.stick.el.style.transform = "";
+    }
     if (this.stick.knobEl) this.stick.knobEl.style.transform = "translate(0px, 0px)";
   }
 

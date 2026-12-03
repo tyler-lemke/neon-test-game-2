@@ -18,16 +18,47 @@ export class SnowbrawlRenderer {
     this.flashCtx = this.flashCanvas.getContext("2d");
   }
 
-  render(engine, input) {
+  render(engine, input, viewport = null) {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
 
-    ctx.save();
+    const vp = viewport?.state || {
+      vw: CANVAS_W,
+      vh: CANVAS_H,
+      dpr: 1,
+      scale: 1,
+      ox: 0,
+      oy: 0,
+      worldVisible: { minX: 0, maxX: CANVAS_W, minY: 0, maxY: CANVAS_H },
+    };
+
+    // Reset transform & fill entire full-bleed viewport with exact snow base color from bg_yard
+    ctx.setTransform(vp.dpr, 0, 0, vp.dpr, 0, 0);
+    ctx.fillStyle = "#e6f9fd";
+    ctx.fillRect(0, 0, vp.vw, vp.vh);
+
+    let shakeX = 0;
+    let shakeY = 0;
     if (engine.shakeTimer > 0) {
       const mag = engine.shakeIntensity * (engine.shakeTimer / 0.25);
-      const sx = Math.round((Math.random() - 0.5) * 2 * Math.min(engine.shakeIntensity, mag));
-      const sy = Math.round((Math.random() - 0.5) * 2 * Math.min(engine.shakeIntensity, mag));
-      ctx.translate(sx, sy);
+      shakeX = Math.round((Math.random() - 0.5) * 2 * Math.min(engine.shakeIntensity, mag));
+      shakeY = Math.round((Math.random() - 0.5) * 2 * Math.min(engine.shakeIntensity, mag));
+    }
+
+    ctx.save();
+    ctx.setTransform(
+      vp.scale * vp.dpr,
+      0,
+      0,
+      vp.scale * vp.dpr,
+      (vp.ox + shakeX * vp.scale) * vp.dpr,
+      (vp.oy + shakeY * vp.scale) * vp.dpr
+    );
+    ctx.imageSmoothingEnabled = false;
+
+    // 0. Seamless extended winter scenery beyond 640x480 (snowdrifts, north lane, pine woods, snowy apron)
+    if (viewport) {
+      this._drawExtendedWorldBg(ctx, vp.worldVisible);
     }
 
     // 1. Crisp 2x integer backyard arena background
@@ -35,8 +66,13 @@ export class SnowbrawlRenderer {
     if (bg) {
       ctx.drawImage(bg, 0, 0, CANVAS_W, CANVAS_H);
     } else {
-      ctx.fillStyle = "#e5f2ff";
+      ctx.fillStyle = "#e6f9fd";
       ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+
+    // Seamless edge snowbanks & corner pines so bg_yard melts cleanly into the extended world
+    if (viewport) {
+      this._drawExtendedWorldEdgeBlend(ctx, vp.worldVisible);
     }
 
     // 2. Ground decals (snow footprints, KO snow angels, expanding impact rings)
@@ -89,28 +125,227 @@ export class SnowbrawlRenderer {
 
     // 6. Snow burst particles & floating combat callouts
     this._drawParticles(ctx, engine);
-    this._drawFloatingTexts(ctx, engine);
+    this._drawFloatingTexts(ctx, engine, vp.scale);
 
-    // 7. Ambient falling pixel snow
-    this._drawSnowfall(ctx, engine);
+    // 7. Ambient falling pixel snow across the entire visible screen
+    this._drawSnowfall(ctx, engine, vp.worldVisible);
 
     // 8. Combat aim reticle
     if (engine.screen === "playing" && engine.phase === "combat" && !engine.paused) {
       this._drawAimReticle(ctx, engine, input);
     }
 
-    // 9. Boss health bar
-    const boss = engine.enemies.find((e) => e.isBoss);
-    if (boss && engine.screen === "playing") {
-      this._drawBossBar(ctx, boss);
-    }
-
-    // 10. Wave announcement banner
-    if (engine.screen === "playing" && engine.bannerTimer > 0) {
-      this._drawBanner(ctx, engine);
+    // 9-10. Fallback canvas boss bar & wave banner only if no DOM viewport overlay
+    if (!viewport) {
+      const boss = engine.enemies.find((e) => e.isBoss);
+      if (boss && engine.screen === "playing") {
+        this._drawBossBar(ctx, boss);
+      }
+      if (engine.screen === "playing" && engine.bannerTimer > 0) {
+        this._drawBanner(ctx, engine);
+      }
     }
 
     ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  _drawExtendedWorldBg(ctx, vis) {
+    const minX = Math.floor(vis.minX) - 60;
+    const maxX = Math.ceil(vis.maxX) + 60;
+    const minY = Math.floor(vis.minY) - 60;
+    const maxY = Math.ceil(vis.maxY) + 60;
+
+    // Subtle winter horizon tint at very top (behind HUD)
+    if (minY < 0) {
+      const topGrad = ctx.createLinearGradient(0, minY, 0, 18);
+      topGrad.addColorStop(0, "#cde5fb");
+      topGrad.addColorStop(1, "#e6f9fd");
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(minX, minY, maxX - minX, 18 - minY);
+
+      // Continue snowy north lane & snowbank borders cleanly up behind the top HUD
+      ctx.fillStyle = "#d3e6fc";
+      ctx.fillRect(236, minY, 168, Math.max(0, 10 - minY));
+      ctx.fillStyle = "#e8faff";
+      ctx.fillRect(244, minY, 152, Math.max(0, 10 - minY));
+    }
+
+    // Soft layered winter apron below the backyard fence (y > 480) matching 16-bit pixel-art style
+    if (maxY > CANVAS_H) {
+      const botGrad = ctx.createLinearGradient(0, CANVAS_H - 6, 0, maxY);
+      botGrad.addColorStop(0, "#e6f9fd");
+      botGrad.addColorStop(0.36, "#dcf1fc");
+      botGrad.addColorStop(1, "#cbe2f8");
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(minX, CANVAS_H - 6, maxX - minX, maxY - (CANVAS_H - 6));
+
+      // Short organic pixel-stepped snow stoop outside south gate (fades softly by y=532, no hard stripes)
+      const stoopGrad = ctx.createLinearGradient(0, CANVAS_H - 4, 0, CANVAS_H + 56);
+      stoopGrad.addColorStop(0, "rgba(255, 255, 255, 0.34)");
+      stoopGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = stoopGrad;
+      ctx.fillRect(264, CANVAS_H - 4, 112, 42);
+      ctx.fillRect(280, CANVAS_H + 38, 80, 18);
+
+      // Handcrafted 16-bit pixel-stepped snowbanks (matching bg_yard's #cfdeff drift aesthetic)
+      const drawPixelDrift = (x, y, w, h, shadowCol, highlightCol) => {
+        const px = 4; // 4-world-px chunky 16-bit grid steps
+        const rx = Math.round(x / px) * px;
+        const ry = Math.round(y / px) * px;
+        ctx.fillStyle = shadowCol;
+        ctx.fillRect(rx + px * 3, ry, w - px * 6, px);
+        ctx.fillRect(rx + px, ry + px, w - px * 2, h - px * 2);
+        ctx.fillRect(rx, ry + px * 2, w, Math.max(px, h - px * 3));
+        ctx.fillStyle = highlightCol;
+        ctx.fillRect(rx + px * 4, ry + px, Math.max(px * 4, w - px * 8), px);
+        ctx.fillRect(rx + px * 2, ry + px * 2, Math.max(px * 4, w - px * 6), px);
+      };
+
+      drawPixelDrift(56, 520, 152, 20, "rgba(186, 214, 245, 0.58)", "rgba(246, 253, 255, 0.7)");
+      drawPixelDrift(428, 528, 156, 20, "rgba(186, 214, 245, 0.58)", "rgba(246, 253, 255, 0.7)");
+      drawPixelDrift(212, 592, 212, 22, "rgba(178, 208, 242, 0.52)", "rgba(244, 252, 255, 0.62)");
+      drawPixelDrift(72, 676, 176, 20, "rgba(172, 202, 238, 0.5)", "rgba(240, 250, 255, 0.52)");
+      drawPixelDrift(392, 688, 176, 20, "rgba(172, 202, 238, 0.5)", "rgba(240, 250, 255, 0.52)");
+      drawPixelDrift(236, 774, 168, 18, "rgba(168, 198, 235, 0.45)", "rgba(238, 249, 255, 0.45)");
+
+      // Subtle 16-bit snow pebble/sparkle flecks matching the yard texture
+      const flecks = [
+        [108, 560], [182, 548], [298, 552], [356, 568], [486, 562], [540, 588],
+        [144, 628], [268, 640], [380, 624], [510, 646], [220, 720], [424, 732],
+        [312, 704], [120, 760], [512, 766], [284, 824], [362, 840],
+      ];
+      ctx.fillStyle = "rgba(175, 206, 240, 0.55)";
+      for (const [fx, fy] of flecks) {
+        if (fy < maxY) {
+          ctx.fillRect(fx, fy, 4, 4);
+        }
+      }
+    }
+
+    // Soft winter sky/snow vignette in left and right landscape gutters
+    if (minX < 0) {
+      const leftGrad = ctx.createLinearGradient(minX, 0, 8, 0);
+      leftGrad.addColorStop(0, "#cfe6fb");
+      leftGrad.addColorStop(1, "#e6f9fd");
+      ctx.fillStyle = leftGrad;
+      ctx.fillRect(minX, minY, 8 - minX, maxY - minY);
+    }
+    if (maxX > CANVAS_W) {
+      const rightGrad = ctx.createLinearGradient(CANVAS_W - 8, 0, maxX, 0);
+      rightGrad.addColorStop(0, "#e6f9fd");
+      rightGrad.addColorStop(1, "#cfe6fb");
+      ctx.fillStyle = rightGrad;
+      ctx.fillRect(CANVAS_W - 8, minY, maxX - (CANVAS_W - 8), maxY - minY);
+    }
+  }
+
+  _drawExtendedWorldEdgeBlend(ctx, vis) {
+    const pine = this.sprites.prop_pine;
+    const minX = vis.minX;
+    const maxX = vis.maxX;
+    const minY = vis.minY;
+    const maxY = vis.maxY;
+
+    // 1. Feathered snow seam-blends strictly outside the wooden fence (fence is x: 32..608, y: 40..452)
+    //    so any clipped pixels on the outer 12px perimeter of bg_yard.png melt invisibly into #e6f9fd.
+    if (minX < 2) {
+      const lg = ctx.createLinearGradient(-4, 0, 18, 0);
+      lg.addColorStop(0, "#e6f9fd");
+      lg.addColorStop(0.45, "#e6f9fd");
+      lg.addColorStop(1, "rgba(230, 249, 253, 0)");
+      ctx.fillStyle = lg;
+      ctx.fillRect(-6, -4, 24, CANVAS_H + 8);
+    }
+    if (maxX > CANVAS_W - 2) {
+      const rg = ctx.createLinearGradient(CANVAS_W - 18, 0, CANVAS_W + 4, 0);
+      rg.addColorStop(0, "rgba(230, 249, 253, 0)");
+      rg.addColorStop(0.55, "#e6f9fd");
+      rg.addColorStop(1, "#e6f9fd");
+      ctx.fillStyle = rg;
+      ctx.fillRect(CANVAS_W - 18, -4, 24, CANVAS_H + 8);
+    }
+    if (minY < 2) {
+      const tg = ctx.createLinearGradient(0, -4, 0, 14);
+      tg.addColorStop(0, "#e6f9fd");
+      tg.addColorStop(0.4, "#e6f9fd");
+      tg.addColorStop(1, "rgba(230, 249, 253, 0)");
+      ctx.fillStyle = tg;
+      ctx.fillRect(-4, -6, CANVAS_W + 8, 20);
+    }
+    if (maxY > CANVAS_H - 2) {
+      const bg = ctx.createLinearGradient(0, CANVAS_H - 18, 0, CANVAS_H + 6);
+      bg.addColorStop(0, "rgba(230, 249, 253, 0)");
+      bg.addColorStop(0.65, "#e6f9fd");
+      bg.addColorStop(1, "#e6f9fd");
+      ctx.fillStyle = bg;
+      ctx.fillRect(-4, CANVAS_H - 18, CANVAS_W + 8, 24);
+    }
+
+    if (!pine) return;
+    const pw = pine.width * 1.45;
+    const ph = pine.height * 1.45;
+
+    const drawPine = (x, y, scaleMul = 1) => {
+      const w = Math.round(pw * scaleMul);
+      const h = Math.round(ph * scaleMul);
+      if (x + w < minX - 24 || x > maxX + 24 || y + h < minY - 24 || y > maxY + 24) return;
+      this._drawShadow(ctx, x + w * 0.5, y + h - 4, w * 0.36, 6);
+      ctx.drawImage(pine, Math.round(x), Math.round(y), w, h);
+    };
+
+    // North woodland corners extending above y = 0 behind top HUD
+    if (minY < -4) {
+      drawPine(-24, -76, 1.08);
+      drawPine(44, -90, 0.96);
+      drawPine(122, -82, 0.92);
+      drawPine(462, -84, 0.92);
+      drawPine(532, -92, 0.98);
+      drawPine(600, -76, 1.08);
+    }
+
+    // West pine woods: inner seam-bridging trees sit right across x = 0 (outside the fence)
+    if (minX < -6) {
+      drawPine(-184, 24, 1.14);
+      drawPine(-110, -24, 1.06);
+      drawPine(-34, -14, 1.0);
+      drawPine(-78, 74, 0.98);
+      drawPine(-38, 120, 0.94);
+      drawPine(-172, 162, 1.08);
+      drawPine(-96, 224, 0.96);
+      drawPine(-36, 256, 0.95);
+      drawPine(-190, 310, 1.12);
+      drawPine(-88, 368, 1.04);
+      drawPine(-34, 386, 1.02);
+      drawPine(-154, 434, 1.0);
+    }
+
+    // East pine woods: inner seam-bridging trees sit right across x = 640 (outside the fence)
+    if (maxX > CANVAS_W + 6) {
+      drawPine(718, 28, 1.14);
+      drawPine(648, -22, 1.06);
+      drawPine(608, -12, 1.0);
+      drawPine(646, 78, 0.96);
+      drawPine(612, 124, 0.94);
+      drawPine(712, 168, 1.08);
+      drawPine(656, 232, 0.95);
+      drawPine(610, 260, 0.95);
+      drawPine(722, 314, 1.12);
+      drawPine(650, 372, 1.04);
+      drawPine(608, 388, 1.02);
+      drawPine(704, 436, 1.0);
+    }
+
+    // South perimeter framing pines tucked neatly at outer edges, clear of thumb controls
+    if (maxY > CANVAS_H + 10) {
+      drawPine(-18, 444, 1.02);
+      drawPine(594, 444, 1.02);
+      drawPine(-6, 536, 0.92);
+      drawPine(584, 540, 0.92);
+      drawPine(-16, 650, 0.96);
+      drawPine(592, 654, 0.96);
+      drawPine(284, 836, 0.88);
+    }
   }
 
   _drawGroundDecals(ctx, engine) {
@@ -536,28 +771,43 @@ export class SnowbrawlRenderer {
     ctx.globalAlpha = 1;
   }
 
-  _drawFloatingTexts(ctx, engine) {
+  _drawFloatingTexts(ctx, engine, scale = 1) {
     ctx.save();
-    ctx.font = "bold 12px 'Courier New', monospace";
+    const effectiveScale = Math.max(0.45, Math.min(1, scale || 1));
+    const worldFontPx = Math.max(12, Math.round(12 / effectiveScale));
+    ctx.font = `900 ${worldFontPx}px 'Courier New', monospace`;
     ctx.textAlign = "center";
     for (const ft of engine.floatingTexts) {
       const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
       ctx.globalAlpha = alpha;
       const x = Math.round(ft.x);
       const y = Math.round(ft.y);
-      ctx.fillStyle = "#101830";
+      ctx.fillStyle = "#0e1730";
       ctx.fillText(ft.text, x + 1, y + 1);
       ctx.fillText(ft.text, x - 1, y + 1);
+      ctx.fillText(ft.text, x + 1, y - 1);
+      ctx.fillText(ft.text, x - 1, y - 1);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, x, y);
     }
     ctx.restore();
   }
 
-  _drawSnowfall(ctx, engine) {
+  _drawSnowfall(ctx, engine, vis = null) {
+    if (!vis) {
+      for (const f of engine.snowflakes) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha.toFixed(2)})`;
+        ctx.fillRect(Math.round(f.x), Math.round(f.y), f.size, f.size);
+      }
+      return;
+    }
+    const spanX = Math.max(CANVAS_W, vis.maxX - vis.minX);
+    const spanY = Math.max(CANVAS_H, vis.maxY - vis.minY);
     for (const f of engine.snowflakes) {
+      const nx = vis.minX + (f.x / CANVAS_W) * spanX;
+      const ny = vis.minY + (f.y / CANVAS_H) * spanY;
       ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha.toFixed(2)})`;
-      ctx.fillRect(Math.round(f.x), Math.round(f.y), f.size, f.size);
+      ctx.fillRect(Math.round(nx), Math.round(ny), f.size, f.size);
     }
   }
 

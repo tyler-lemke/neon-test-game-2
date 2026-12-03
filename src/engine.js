@@ -337,7 +337,7 @@ export class SnowbrawlEngine {
     audio.playBuild();
     this._spawnSnowBurst(pos.x, pos.y, 12, "#e6f5ff");
     this._spawnImpactRing(pos.x, pos.y + 4, 26, "#9be2ff", 0.28);
-    this._spawnFloatingText(pos.x, pos.y - 24, `-${item.cost} SNOW`, "#9be2ff");
+    this._spawnFloatingText(pos.x, pos.y - 24, `-${item.cost}❄`, "#9be2ff");
     this.onStateChange?.();
     return true;
   }
@@ -350,7 +350,7 @@ export class SnowbrawlEngine {
     this.snowPoints += removed.cost;
     audio.playRefund();
     this._spawnSnowBurst(removed.x, removed.y, 8, "#ffffff");
-    this._spawnFloatingText(removed.x, removed.y - 24, `+${removed.cost} REFUND`, "#ffe87a");
+    this._spawnFloatingText(removed.x, removed.y - 24, `+${removed.cost}❄`, "#ffe87a");
     this.onStateChange?.();
     return true;
   }
@@ -543,9 +543,17 @@ export class SnowbrawlEngine {
   }
 
   _spawnFloatingText(x, y, text, color = "#ffffff") {
+    let adjY = y;
+    for (let pass = 0; pass < 4; pass++) {
+      const collides = this.floatingTexts.some(
+        (ft) => Math.abs(ft.x - x) < 58 && Math.abs(ft.y - adjY) < 17
+      );
+      if (!collides) break;
+      adjY -= 17;
+    }
     this.floatingTexts.push({
       x,
-      y,
+      y: adjY,
       text,
       color,
       life: 0.95,
