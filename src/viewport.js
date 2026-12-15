@@ -16,6 +16,8 @@ export class ViewportManager {
       vh: window.innerHeight || CANVAS_H,
       dpr: 1,
       scale: 1,
+      visualScale: 1,
+      isBrowserZoomed: false,
       ox: 0,
       oy: 0,
       layoutMode: "landscape",
@@ -30,9 +32,16 @@ export class ViewportManager {
     };
 
     this._onResize = () => this.update();
+    this._onVisualScroll = () => {
+      const vvScale = window.visualViewport?.scale || 1;
+      if (vvScale <= 1.01 && (window.scrollX !== 0 || window.scrollY !== 0)) {
+        window.scrollTo(0, 0);
+      }
+    };
     window.addEventListener("resize", this._onResize);
     window.addEventListener("orientationchange", this._onResize);
     window.visualViewport?.addEventListener("resize", this._onResize);
+    window.visualViewport?.addEventListener("scroll", this._onVisualScroll);
   }
 
   setContext({ touchMode, phase, screen }) {
@@ -69,10 +78,21 @@ export class ViewportManager {
   }
 
   update() {
-    const vw = Math.max(320, Math.round(window.visualViewport?.width || window.innerWidth));
-    const vh = Math.max(300, Math.round(window.visualViewport?.height || window.innerHeight));
+    const vv = window.visualViewport;
+    const visualScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+    const isBrowserZoomed = visualScale > 1.01;
+    // When browser pinch-zoom is active, visualViewport shrinks by 1/scale — always keep
+    // layout dimensions stable so the canvas never collapses or flips portrait -> landscape.
+    const rawW = isBrowserZoomed ? window.innerWidth : vv?.width || window.innerWidth;
+    const rawH = isBrowserZoomed ? window.innerHeight : vv?.height || window.innerHeight;
+    const vw = Math.max(320, Math.round(rawW));
+    const vh = Math.max(300, Math.round(rawH));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const safe = this._readSafeInsets();
+
+    if (!isBrowserZoomed && (window.scrollX !== 0 || window.scrollY !== 0)) {
+      window.scrollTo(0, 0);
+    }
 
     const isPortrait = vh > vw;
     let layoutMode = "landscape";
@@ -200,6 +220,8 @@ export class ViewportManager {
       vh,
       dpr,
       scale,
+      visualScale,
+      isBrowserZoomed,
       ox,
       oy,
       layoutMode,

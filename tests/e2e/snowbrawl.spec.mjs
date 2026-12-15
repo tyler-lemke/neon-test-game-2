@@ -841,6 +841,325 @@ test.describe("SNOWBRAWL mobile & tablet integrated layout ergonomics", () => {
 
     await ctx.close();
   });
+
+  test("prevents phone pinch-zoom, double-tap zoom, multi-touch pointer hijack, and visualViewport zoom thrashing", async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 844 },
+    });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+
+    await waitForReady(page);
+
+    // 1. Viewport meta and CSS touch-action locks
+    const cssAndMeta = await page.evaluate(() => {
+      const vpMeta = document.querySelector('meta[name="viewport"]')?.getAttribute("content") || "";
+      const ta = (sel) => getComputedStyle(document.querySelector(sel)).touchAction;
+      return {
+        vpMeta,
+        html: ta("html"),
+        body: ta("body"),
+        canvas: ta("#game-canvas"),
+        stickZone: ta("#touch-joystick-zone"),
+        stick: ta("#touch-joystick"),
+        throwBtn: ta("#btn-touch-throw"),
+        buildWall: ta("#build-wall"),
+        startWave: ta("#btn-start-wave"),
+        pauseBtn: ta("#btn-pause"),
+        topHud: ta("#top-hud"),
+        bottomBar: ta("#build-toolbar"),
+        titleCard: ta(".title-card"),
+      };
+    });
+
+    expect(cssAndMeta.vpMeta).toContain("minimum-scale=1.0");
+    expect(cssAndMeta.vpMeta).toContain("maximum-scale=1.0");
+    expect(cssAndMeta.vpMeta).toContain("user-scalable=no");
+    expect(cssAndMeta.html).toBe("none");
+    expect(cssAndMeta.body).toBe("none");
+    expect(cssAndMeta.canvas).toBe("none");
+    expect(cssAndMeta.stickZone).toBe("none");
+    expect(cssAndMeta.stick).toBe("none");
+    expect(cssAndMeta.throwBtn).toBe("none");
+    expect(cssAndMeta.buildWall).toBe("none");
+    expect(cssAndMeta.startWave).toBe("none");
+    expect(cssAndMeta.pauseBtn).toBe("none");
+    expect(cssAndMeta.topHud).toBe("none");
+    expect(cssAndMeta.bottomBar).toBe("none");
+    expect(cssAndMeta.titleCard).toBe("pan-y");
+
+    // Start game
+    await page.locator("#btn-play").tap();
+    await expect(page.locator("#touch-controls")).toBeVisible();
+
+    // 2. Safari gesture events, dblclick, multi-touch pinch, and direct surface touch events are cancelled
+    const gestureResults = await page.evaluate(() => {
+      const canvas = document.querySelector("#game-canvas");
+      const stick = document.querySelector("#touch-joystick");
+      const throwBtn = document.querySelector("#btn-touch-throw");
+      const startBtn = document.querySelector("#btn-start-wave");
+
+      const fireCancelable = (target, type) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        target.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+
+      const makeTouch = (id, target, x, y) =>
+        new Touch({
+          identifier: id,
+          target,
+          clientX: x,
+          clientY: y,
+          pageX: x,
+          pageY: y,
+        });
+
+      const tStick = makeTouch(1, stick, 60, 740);
+      const tThrow = makeTouch(2, throwBtn, 330, 740);
+      const tCanvas1 = makeTouch(3, canvas, 150, 260);
+      const tCanvas2 = makeTouch(4, canvas, 260, 260);
+      const tStartBtn = makeTouch(5, startBtn, 200, 500);
+
+      const pinchStartCanvas = new TouchEvent("touchstart", {
+        bubbles: true,
+        cancelable: true,
+        touches: [tCanvas1, tCanvas2],
+        targetTouches: [tCanvas1, tCanvas2],
+        changedTouches: [tCanvas2],
+      });
+      canvas.dispatchEvent(pinchStartCanvas);
+
+      const pinchStartStickThrow = new TouchEvent("touchstart", {
+        bubbles: true,
+        cancelable: true,
+        touches: [tStick, tThrow],
+        targetTouches: [tThrow],
+        changedTouches: [tThrow],
+      });
+      throwBtn.dispatchEvent(pinchStartStickThrow);
+
+      const pinchMove = new TouchEvent("touchmove", {
+        bubbles: true,
+        cancelable: true,
+        touches: [tStick, tThrow],
+        targetTouches: [tThrow],
+        changedTouches: [tThrow],
+      });
+      throwBtn.dispatchEvent(pinchMove);
+
+      // Single new finger tapping a click button while thumb holds joystick should NOT cancel touchstart
+      // (so the click still fires), while touchmove across 2 fingers IS cancelled.
+      const stickPlusClickBtnStart = new TouchEvent("touchstart", {
+        bubbles: true,
+        cancelable: true,
+        touches: [tStick, tStartBtn],
+        targetTouches: [tStartBtn],
+        changedTouches: [tStartBtn],
+      });
+      startBtn.dispatchEvent(stickPlusClickBtnStart);
+
+      const stickPlusClickBtnMove = new TouchEvent("touchmove", {
+        bubbles: true,
+        cancelable: true,
+        touches: [tStick, tStartBtn],
+        targetTouches: [tStartBtn],
+        changedTouches: [tStartBtn],
+      });
+      startBtn.dispatchEvent(stickPlusClickBtnMove);
+
+      const rapidCanvasEnd1 = new TouchEvent("touchend", {
+        bubbles: true,
+        cancelable: true,
+        touches: [],
+        changedTouches: [tCanvas1],
+      });
+      canvas.dispatchEvent(rapidCanvasEnd1);
+
+      const rapidCanvasEnd2 = new TouchEvent("touchend", {
+        bubbles: true,
+        cancelable: true,
+        touches: [],
+        changedTouches: [tCanvas1],
+      });
+      canvas.dispatchEvent(rapidCanvasEnd2);
+
+      const ctrlWheel = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        deltaY: -20,
+      });
+      canvas.dispatchEvent(ctrlWheel);
+
+      return {
+        gestureStartPrevented: fireCancelable(canvas, "gesturestart"),
+        gestureChangePrevented: fireCancelable(canvas, "gesturechange"),
+        gestureEndPrevented: fireCancelable(canvas, "gestureend"),
+        dblclickPrevented: fireCancelable(canvas, "dblclick"),
+        pinchStartCanvasPrevented: pinchStartCanvas.defaultPrevented,
+        pinchStartStickThrowPrevented: pinchStartStickThrow.defaultPrevented,
+        pinchMovePrevented: pinchMove.defaultPrevented,
+        stickPlusClickBtnStartPrevented: stickPlusClickBtnStart.defaultPrevented,
+        stickPlusClickBtnMovePrevented: stickPlusClickBtnMove.defaultPrevented,
+        rapidCanvasEnd1Prevented: rapidCanvasEnd1.defaultPrevented,
+        rapidCanvasEnd2Prevented: rapidCanvasEnd2.defaultPrevented,
+        ctrlWheelPrevented: ctrlWheel.defaultPrevented,
+      };
+    });
+
+    expect(gestureResults.gestureStartPrevented).toBe(true);
+    expect(gestureResults.gestureChangePrevented).toBe(true);
+    expect(gestureResults.gestureEndPrevented).toBe(true);
+    expect(gestureResults.dblclickPrevented).toBe(true);
+    expect(gestureResults.pinchStartCanvasPrevented).toBe(true);
+    expect(gestureResults.pinchStartStickThrowPrevented).toBe(true);
+    expect(gestureResults.pinchMovePrevented).toBe(true);
+    expect(gestureResults.stickPlusClickBtnStartPrevented).toBe(false);
+    expect(gestureResults.stickPlusClickBtnMovePrevented).toBe(true);
+    expect(gestureResults.rapidCanvasEnd1Prevented).toBe(true);
+    expect(gestureResults.rapidCanvasEnd2Prevented).toBe(true);
+    expect(gestureResults.ctrlWheelPrevented).toBe(true);
+
+    // 3. Enter Combat -> secondary stray finger on canvas does not hijack or reset active charge
+    await page.locator("#btn-start-wave").tap();
+    await expect(page.locator("#hud-phase")).toHaveText("SNOWBRAWL!");
+
+    const aimPt1 = await worldToClient(page, 320, 140);
+    const aimPt2 = await worldToClient(page, 100, 300);
+    await page.evaluate(
+      ({ p1 }) => {
+        const canvas = document.querySelector("#game-canvas");
+        canvas.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 81,
+            pointerType: "touch",
+            button: 0,
+            buttons: 1,
+            clientX: p1.x,
+            clientY: p1.y,
+          })
+        );
+      },
+      { p1: aimPt1 }
+    );
+
+    await page.waitForTimeout(260);
+    const beforeStray = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(beforeStray.player.animState).toBe("charge");
+
+    // Stray 2nd finger taps & lifts on canvas while 1st finger is still charging
+    await page.evaluate(
+      ({ p2 }) => {
+        const canvas = document.querySelector("#game-canvas");
+        canvas.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 82,
+            pointerType: "touch",
+            button: 0,
+            buttons: 1,
+            clientX: p2.x,
+            clientY: p2.y,
+          })
+        );
+        canvas.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 82,
+            pointerType: "touch",
+            button: 0,
+            buttons: 0,
+            clientX: p2.x,
+            clientY: p2.y,
+          })
+        );
+      },
+      { p2: aimPt2 }
+    );
+
+    await page.waitForTimeout(190);
+    // Releasing the original finger after >420ms total fires a charged shot (2 dmg rockball)
+    await page.evaluate(
+      ({ p1 }) => {
+        const canvas = document.querySelector("#game-canvas");
+        canvas.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 81,
+            pointerType: "touch",
+            button: 0,
+            buttons: 0,
+            clientX: p1.x,
+            clientY: p1.y,
+          })
+        );
+      },
+      { p1: aimPt1 }
+    );
+    await page.waitForTimeout(40);
+    const afterRelease = await page.evaluate(() => window.__SNOWBRAWL__.getState());
+    expect(afterRelease.player.animState).toBe("throw");
+    expect(afterRelease.projectilesCount + afterRelease.kidsDefeated).toBeGreaterThanOrEqual(1);
+
+    // 4. Simulated browser pinch-zoom (visualViewport.scale = 2.0, shrunken width/height) must NOT
+    // collapse canvas backing store or flip portrait-phone into landscape-phone!
+    const zoomResilience = await page.evaluate(() => {
+      const before = window.__SNOWBRAWL__.getLayout();
+      const origVV = window.visualViewport;
+      Object.defineProperty(window, "visualViewport", {
+        configurable: true,
+        value: {
+          width: 195,
+          height: 310,
+          scale: 2.0,
+          offsetLeft: 40,
+          offsetTop: 80,
+          addEventListener() {},
+          removeEventListener() {},
+        },
+      });
+      window.dispatchEvent(new Event("resize"));
+      const duringZoom = window.__SNOWBRAWL__.getLayout();
+      Object.defineProperty(window, "visualViewport", {
+        configurable: true,
+        value: origVV,
+      });
+      window.dispatchEvent(new Event("resize"));
+      return {
+        beforeMode: before.layoutMode,
+        beforeVw: before.vw,
+        beforeVh: before.vh,
+        duringMode: duringZoom.layoutMode,
+        duringVw: duringZoom.vw,
+        duringVh: duringZoom.vh,
+        duringIsZoomed: duringZoom.isBrowserZoomed,
+      };
+    });
+
+    expect(zoomResilience.beforeMode).toBe("portrait-phone");
+    expect(zoomResilience.duringIsZoomed).toBe(true);
+    expect(zoomResilience.duringMode).toBe("portrait-phone");
+    expect(zoomResilience.duringVw).toBe(zoomResilience.beforeVw);
+    expect(zoomResilience.duringVh).toBe(zoomResilience.beforeVh);
+
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
 });
+
 
 

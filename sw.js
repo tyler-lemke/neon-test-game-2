@@ -1,4 +1,4 @@
-const CACHE_NAME = "snowbrawl-pwa-v2";
+const CACHE_NAME = "snowbrawl-pwa-v3";
 
 const PRECACHE_URLS = [
   "/",

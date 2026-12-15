@@ -41,6 +41,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 html,
 body {
   width: 100%;
@@ -51,6 +56,22 @@ body {
   font-family: "Courier New", Courier, monospace;
   overflow: hidden;
   overscroll-behavior: none;
+  touch-action: none;
+}
+
+button,
+.top-hud,
+.hud-glass-pill,
+.hud-pill-btn,
+.touch-controls,
+.bottom-bar,
+.build-cards,
+.build-card,
+.pixel-btn,
+.mode-btn,
+.overlay,
+.modal-card {
+  touch-action: none;
 }
 
 img,
@@ -846,6 +867,9 @@ body.touch-mode .combat-tip {
   width: min(560px, 100%);
   max-height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   background: var(--glass-bg-strong);
   border: 2px solid var(--glass-border);
   border-radius: 20px;
@@ -853,6 +877,10 @@ body.touch-mode .combat-tip {
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
+}
+
+.title-card button {
+  touch-action: pan-y;
 }
 
 .title-art-wrap {

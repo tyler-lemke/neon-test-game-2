@@ -26,6 +26,7 @@ export class InputManager {
 
     this.canvasPointerId = null;
     this.canvasPointerSource = "mouse";
+    this._lastTouchEndTime = 0;
 
     // Multi-touch virtual thumbstick & right-thumb throw button state
     this.stick = {
@@ -85,10 +86,119 @@ export class InputManager {
     }
   }
 
+  _isDirectGameSurface(target) {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest("#game-canvas, #touch-joystick-zone, #touch-joystick, #btn-touch-throw")
+    );
+  }
+
+  _isClickButton(target) {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest("button:not(#btn-touch-throw)"));
+  }
+
+  _isScrollableTitleCard(target) {
+    if (!(target instanceof Element)) return false;
+    const card = target.closest(".title-card");
+    return Boolean(card && card.scrollHeight > card.clientHeight + 2);
+  }
+
+  _resetAllInputs() {
+    this.keys.clear();
+    this.mouse.leftDown = false;
+    this.canvasPointerId = null;
+    this._resetStick();
+    this._resetThrowBtn();
+  }
+
+  _bindZoomAndGestureGuards() {
+    // Block Safari/iOS native pinch-to-zoom gestures (iOS Safari ignores viewport user-scalable=no)
+    const preventGesture = (e) => {
+      e.preventDefault();
+    };
+    document.addEventListener("gesturestart", preventGesture, { passive: false });
+    document.addEventListener("gesturechange", preventGesture, { passive: false });
+    document.addEventListener("gestureend", preventGesture, { passive: false });
+
+    // Prevent browser double-click / double-tap zoom
+    document.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+    });
+
+    // Block trackpad pinch-to-zoom (Ctrl+Wheel)
+    document.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.ctrlKey) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    // Non-passive touch guards to prevent multi-touch pinch-zoom, rubber-band scroll, & double-tap zoom
+    document.addEventListener(
+      "touchstart",
+      (e) => {
+        this._unlockAudio();
+        if (e.touches.length > 1) {
+          // Allow a single new finger to tap a click-driven button (e.g. FIGHT NOW or build card)
+          // while the other thumb holds the joystick; block pinch on everything else.
+          const changed = e.changedTouches;
+          const singleNewClickBtn =
+            changed && changed.length === 1 && this._isClickButton(changed[0].target);
+          if (!singleNewClickBtn) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (this._isDirectGameSurface(e.target)) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) {
+          e.preventDefault();
+          return;
+        }
+        if (!this._isScrollableTitleCard(e.target)) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    document.addEventListener(
+      "touchend",
+      (e) => {
+        const now = performance.now();
+        const isRapidTap = now - this._lastTouchEndTime <= 350;
+        this._lastTouchEndTime = now;
+
+        if (this._isDirectGameSurface(e.target)) {
+          e.preventDefault();
+        } else if (isRapidTap && !this._isClickButton(e.target)) {
+          e.preventDefault();
+        }
+
+        if (e.touches.length === 0 && (window.scrollX !== 0 || window.scrollY !== 0)) {
+          window.scrollTo(0, 0);
+        }
+      },
+      { passive: false }
+    );
+  }
+
   _bindEvents() {
     // Unlock iOS/iPadOS Safari Web Audio on first user gesture anywhere
     window.addEventListener("pointerdown", () => this._unlockAudio(), { passive: true });
-    window.addEventListener("touchstart", () => this._unlockAudio(), { passive: true });
+    this._bindZoomAndGestureGuards();
 
     window.addEventListener("keydown", (e) => {
       const code = e.code;
@@ -134,15 +244,20 @@ export class InputManager {
     });
 
     window.addEventListener("blur", () => {
-      this.keys.clear();
-      this.mouse.leftDown = false;
-      this.canvasPointerId = null;
-      this._resetStick();
-      this._resetThrowBtn();
+      this._resetAllInputs();
     });
 
-    // Unified Pointer Events on canvas for both Mouse and Direct iPad Touch!
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this._resetAllInputs();
+      }
+    });
+
+    // Unified Pointer Events on canvas for both Mouse and Direct Touch!
     this.canvas.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") {
+        e.preventDefault();
+      }
       if (this.canvasPointerId !== null && e.pointerId !== this.canvasPointerId) {
         return;
       }
@@ -164,20 +279,30 @@ export class InputManager {
       this._unlockAudio();
       this._maybeNotifyTouch(e.pointerType);
 
-      const pt = this._canvasCoords(e.clientX, e.clientY);
-      this.mouse.x = pt.x;
-      this.mouse.y = pt.y;
-      this.mouse.inside = true;
-      this.mouse.active = true;
-      this.mouse.lastPointerType = e.pointerType || "mouse";
-
       if (e.button === 2) {
+        const pt = this._canvasCoords(e.clientX, e.clientY);
+        this.mouse.x = pt.x;
+        this.mouse.y = pt.y;
+        this.mouse.inside = true;
+        this.mouse.active = true;
+        this.mouse.lastPointerType = e.pointerType || "mouse";
         this.onSecondaryClick?.();
         return;
       }
 
       if (e.button === 0 || e.pointerType === "touch") {
         e.preventDefault();
+        // Ignore stray secondary fingers on the canvas so they cannot hijack aim or reset charge
+        if (this.canvasPointerId !== null && this.canvasPointerId !== e.pointerId) {
+          return;
+        }
+        const pt = this._canvasCoords(e.clientX, e.clientY);
+        this.mouse.x = pt.x;
+        this.mouse.y = pt.y;
+        this.mouse.inside = true;
+        this.mouse.active = true;
+        this.mouse.lastPointerType = e.pointerType || "mouse";
+
         this.canvasPointerId = e.pointerId;
         this.canvasPointerSource = e.pointerType === "touch" ? "touch" : "mouse";
         this.mouse.leftDown = true;
@@ -216,6 +341,10 @@ export class InputManager {
     this.canvas.addEventListener(
       "wheel",
       (e) => {
+        if (e.ctrlKey) {
+          e.preventDefault();
+          return;
+        }
         if (Math.abs(e.deltaY) > 4) {
           e.preventDefault();
           this.onCycleBuild?.(e.deltaY > 0 ? 1 : -1);
@@ -262,9 +391,9 @@ export class InputManager {
       };
 
       const startStick = (e, floatToFinger) => {
-        if (this.stick.active) return;
         e.preventDefault();
         e.stopPropagation();
+        if (this.stick.active) return;
         this._unlockAudio();
         this._maybeNotifyTouch(e.pointerType);
         this.stick.pointerId = e.pointerId;
@@ -354,6 +483,7 @@ export class InputManager {
       throwBtnEl.addEventListener("pointerdown", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (this.throwBtn.down) return;
         this._unlockAudio();
         this._maybeNotifyTouch(e.pointerType);
         this.throwBtn.pointerId = e.pointerId;
@@ -364,6 +494,12 @@ export class InputManager {
           // ignore
         }
         this.onPrimaryDown?.("touch-btn");
+      });
+
+      throwBtnEl.addEventListener("pointermove", (e) => {
+        if (!this.throwBtn.down || e.pointerId !== this.throwBtn.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
       });
 
       const endThrow = (e) => {
